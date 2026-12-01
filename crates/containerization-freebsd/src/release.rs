@@ -11,7 +11,7 @@ use url::Url;
 pub const FREEBSD_15_1: Release = Release {
   version: "15.1",
   userland_sha256: "5b7a46a0abfbe23a1d4454b5600e2efcfce16b705bc7e9c851c37470c035ef98",
-  agent: "r5",
+  agent: "0.1.0-rc.1",
   bundle_sha256: "381cef5f031c869c7b92f109a109a4b80c216368000efd1dbbbe2a3445efec0a",
 };
 
