@@ -1,18 +1,19 @@
-# Builds the guest bundle for FreeBSD 15.1 arm64 on Linux arm64 runners: the
-# virtiofs modules through guest/build-modules, the agent through
-# guest/build-agent, and the bundle of both through guest/build-bundle.
+# Builds the arm64 guest bundle for each FreeBSD version in guest/ on Linux
+# arm64 runners: the virtiofs modules through guest/build-modules, the agent
+# through guest/build-agent, and the bundle of both through guest/build-bundle.
 #
-# Pushing a tag guest-15.1-r<N> publishes that bundle as a GitHub
-# pre-release, replacing any earlier one. Releases are never overwritten: a
-# tag that already has one fails. Once the integration suite has booted it,
-# promote it by hand (`gh release edit <tag> --prerelease=false`).
+# Pushing a tag guest-<freebsd>-<agent version> builds that FreeBSD version's
+# bundle alone and publishes it as a GitHub release. A tag ending in -rc.<N>
+# publishes a pre-release instead, replacing that FreeBSD version's earlier
+# one. guest/plan-build fails a tag whose version isn't the agent crate's.
+# Releases are never overwritten: a tag that already has one fails.
 
 name: guest
 
 on:
   push:
     branches: [main]
-    tags: ["guest-15.1-r*"]
+    tags: ["guest-*"]
     paths: &inputs
       - "guest/**"
       - "crates/containerization-freebsd-agent/**"
@@ -30,11 +31,33 @@ permissions:
   contents: read
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    outputs:
+      freebsd: ${{ steps.plan.outputs.freebsd }}
+      version: ${{ steps.plan.outputs.version }}
+      release: ${{ steps.plan.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # A pipe would hide the script's failure.
+      - id: plan
+        run: |
+          plan="$(guest/plan-build "$GITHUB_REF")"
+          printf '%s\n' "$plan" | tee -a "$GITHUB_OUTPUT"
+
   modules:
-    name: virtiofs modules (15.1, arm64)
+    name: virtiofs modules (${{ matrix.freebsd }}, arm64)
+    needs: plan
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        freebsd: ${{ fromJSON(needs.plan.outputs.freebsd) }}
     env:
+      FREEBSD: ${{ matrix.freebsd }}
       LLVM: 19
     steps:
       - uses: actions/checkout@v7
@@ -45,7 +68,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: modules
-          key: virtiofs-modules-arm64-llvm${{ env.LLVM }}-${{ hashFiles('guest/build-modules', 'guest/15.1/*') }}
+          key: virtiofs-modules-arm64-llvm${{ env.LLVM }}-${{ hashFiles('guest/build-modules', format('guest/{0}/*', matrix.freebsd)) }}
 
       # Same packages as [image] in .config/compostbin.toml.
       - name: Install the build tools
@@ -57,19 +80,25 @@ jobs:
 
       - name: Build
         if: steps.cache.outputs.cache-hit != 'true'
-        run: CROSS_BINDIR="/usr/lib/llvm-$LLVM/bin" guest/build-modules 15.1 "$RUNNER_TEMP/freebsd" modules
+        run: CROSS_BINDIR="/usr/lib/llvm-$LLVM/bin" guest/build-modules "$FREEBSD" "$RUNNER_TEMP/freebsd" modules
 
       - uses: actions/upload-artifact@v7
         with:
-          name: freebsd-15.1-arm64-virtiofs-modules
+          name: freebsd-${{ matrix.freebsd }}-arm64-virtiofs-modules
           path: modules/*.ko
           if-no-files-found: error
 
   agent:
-    name: agent (15.1, arm64)
+    name: agent (${{ matrix.freebsd }}, arm64)
+    needs: plan
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        freebsd: ${{ fromJSON(needs.plan.outputs.freebsd) }}
     env:
+      FREEBSD: ${{ matrix.freebsd }}
       LLVM: 19
     steps:
       - uses: actions/checkout@v7
@@ -91,69 +120,70 @@ jobs:
           rustup component add rust-src
 
       - name: Build
-        run: CROSS_BINDIR="/usr/lib/llvm-$LLVM/bin" guest/build-agent 15.1 "$RUNNER_TEMP/agent" agent
+        run: CROSS_BINDIR="/usr/lib/llvm-$LLVM/bin" guest/build-agent "$FREEBSD" "$RUNNER_TEMP/agent" agent
 
       - uses: actions/upload-artifact@v7
         with:
-          name: freebsd-15.1-arm64-agent
+          name: freebsd-${{ matrix.freebsd }}-arm64-agent
           path: agent/containerization-freebsd-agent
           if-no-files-found: error
 
   bundle:
-    name: bundle (15.1, arm64)
-    needs: [modules, agent]
+    name: bundle (${{ matrix.freebsd }}, arm64)
+    needs: [plan, modules, agent]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     permissions:
       contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        freebsd: ${{ fromJSON(needs.plan.outputs.freebsd) }}
+    env:
+      FREEBSD: ${{ matrix.freebsd }}
+      VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/download-artifact@v8
         with:
-          name: freebsd-15.1-arm64-virtiofs-modules
+          name: freebsd-${{ matrix.freebsd }}-arm64-virtiofs-modules
           path: modules
 
       - uses: actions/download-artifact@v8
         with:
-          name: freebsd-15.1-arm64-agent
+          name: freebsd-${{ matrix.freebsd }}-arm64-agent
           path: agent
 
-      # r<N> from a release tag; otherwise the commit, for bundles that are
-      # never released.
       - name: Package
-        run: |
-          case "$GITHUB_REF" in
-            refs/tags/guest-15.1-r*) revision="${GITHUB_REF_NAME#guest-15.1-}" ;;
-            *) revision="$(git rev-parse --short HEAD)" ;;
-          esac
-          guest/build-bundle 15.1 modules agent/containerization-freebsd-agent "$revision" bundle
+        run: guest/build-bundle "$FREEBSD" modules agent/containerization-freebsd-agent "$VERSION" bundle
 
       - uses: actions/upload-artifact@v7
         with:
-          name: freebsd-15.1-arm64-guest
+          name: freebsd-${{ matrix.freebsd }}-arm64-guest
           path: bundle/*
           if-no-files-found: error
 
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/guest-15.1-r')
+        if: needs.plan.outputs.release != 'none'
         env:
           GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.plan.outputs.release == 'prerelease' }}
         run: |
-          gh release create "$GITHUB_REF_NAME" bundle/* --prerelease \
+          gh release create "$GITHUB_REF_NAME" bundle/* --prerelease="$PRERELEASE" \
             --title "Guest bundle $GITHUB_REF_NAME" \
-            --notes "The virtiofs modules and the guest agent for FreeBSD 15.1 arm64, built from $GITHUB_SHA."
+            --notes "The virtiofs modules and the guest agent for FreeBSD $FREEBSD arm64, built from $GITHUB_SHA."
 
-      # One pre-release at a time: the new one replaces the others. Their
-      # tags stay; promoted releases are never touched.
+      # A new pre-release replaces the FreeBSD version's others, whose tags
+      # stay. A final release deletes nothing, so the library can pin the last
+      # pre-release until it pins the final.
       - name: Delete older pre-releases
-        if: startsWith(github.ref, 'refs/tags/guest-15.1-r')
+        if: needs.plan.outputs.release == 'prerelease'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release list --limit 100 --json tagName,isPrerelease \
-            --jq '.[] | select(.isPrerelease) | .tagName' |
-            { grep '^guest-' || true; } |
+            --jq '.[] | select(.isPrerelease and (.tagName | startswith("guest-" + env.FREEBSD + "-"))) | .tagName' |
             while read -r tag; do
               [ "$tag" = "$GITHUB_REF_NAME" ] || gh release delete "$tag" --yes
             done

@@ -1,0 +1,57 @@
+#!/usr/bin/env sh
+#
+# Prints what CI builds for a git ref, as GitHub Actions outputs:
+#
+#   guest/plan-build <ref>
+#
+#   freebsd=   a JSON array of the FreeBSD versions to build for
+#   version=   the version in the bundle's name
+#   release=   none, prerelease, or final
+#
+# A tag guest-<freebsd>-<version>, such as guest-15.1-0.2.0, releases that
+# FreeBSD version's bundle. <version> is the agent crate's, and an -rc.<N>
+# suffix makes the release a pre-release. Any other guest- tag fails. Other
+# refs build every FreeBSD version, named by commit, and release none.
+
+set -eu
+
+ref="${1:?usage: guest/plan-build <ref>}"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+
+fail() {
+  echo "guest/plan-build: $*" >&2
+  exit 1
+}
+
+case "$ref" in
+  refs/tags/guest-*)
+    tag="${ref#refs/tags/}"
+    printf '%s\n' "$tag" | grep -Eqx 'guest-[0-9]+\.[0-9]+-[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?' ||
+      fail "$tag is not guest-<freebsd>-<major>.<minor>.<patch>[-rc.<N>]"
+    rest="${tag#guest-}"
+    freebsd="${rest%%-*}"
+    version="${rest#*-}"
+    [ -f "$root/guest/$freebsd/pins" ] || fail "there are no pins for FreeBSD $freebsd in guest/$freebsd"
+
+    agent="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/crates/containerization-freebsd-agent/Cargo.toml")"
+    [ "${version%-rc.*}" = "$agent" ] || fail "$tag does not match the agent crate's version, $agent"
+
+    versions="\"$freebsd\""
+    case "$version" in
+      *-rc.*) release=prerelease ;;
+      *) release=final ;;
+    esac
+    ;;
+  *)
+    versions=
+    for pins in "$root"/guest/*/pins; do
+      versions="${versions:+$versions,}\"$(basename "$(dirname "$pins")")\""
+    done
+    version="$(git -C "$root" rev-parse --short HEAD)"
+    release=none
+    ;;
+esac
+
+echo "freebsd=[$versions]"
+echo "version=$version"
+echo "release=$release"

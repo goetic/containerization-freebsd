@@ -75,7 +75,19 @@ and runs it, and is slow. Before the suite runs, nextest's setup scripts:
   `gnu-tar` and `xz`.
 
 The suite never boots a released bundle, so the agent can change without a
-release. Once the agent is stable, tag `guest-15.1-r<N>` and pin that bundle.
+release.
+
+To release a bundle for a FreeBSD version, such as 15.1:
+
+1. Set the agent crate's version, such as 0.2.0.
+2. Tag `guest-15.1-0.2.0-rc.1`. CI builds the bundle and publishes it as a
+   pre-release, deleting the FreeBSD version's earlier ones.
+3. Pin the bundle in `release.rs`: the release's `agent` is `0.2.0-rc.1`, and
+   `bundle_sha256` is in the `.sha256` file published beside the bundle. Run
+   the suite, and repeat from step 2 with `-rc.2` if the agent must change.
+4. Tag `guest-15.1-0.2.0`, which publishes the final release, and pin it the
+   same way. CI rebuilds the bundle, so run the suite against this one too.
+5. Publish the crates from the commit that pins the final release.
 
 To sign with a team's identity, set `DEVELOPMENT_TEAM` in `.local/envrc`.
 Without it, `bin/dev/sign` signs ad hoc.
