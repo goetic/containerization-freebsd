@@ -1,0 +1,8 @@
+# FreeBSD 15.1's pins, which the build scripts in guest/ read as shell.
+
+# releng/15.1 at 15.1.0-p6, where the patches apply.
+commit=95719d8a895bf8170851e9844d9b4092b1d2b6fe
+# virtiofs.patch's sha256.
+patch_sha256=65cdc3ddf16ad504619fc729ba14dfbc79b67fb84819cb69538d987841afbc1c
+base_url=https://download.freebsd.org/releases/arm64/aarch64/15.1-RELEASE/base.txz
+base_sha256=5b7a46a0abfbe23a1d4454b5600e2efcfce16b705bc7e9c851c37470c035ef98

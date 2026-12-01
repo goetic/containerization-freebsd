@@ -3,23 +3,26 @@
 # Packages the guest bundle: the tree in guest/bundle, plus the virtiofs
 # modules from guest/build-modules and the agent from guest/build-agent.
 #
-#   guest/build-bundle <modules-dir> <agent> <revision> <out-dir>
+#   guest/build-bundle <freebsd> <modules-dir> <agent> <version> <out-dir>
 #
-# Writes freebsd-15.1-arm64-guest-<revision>.tar.xz and its .sha256 to
-# <out-dir>. The tarball's paths are the guest's paths, so
-# `tar -xf <tarball> -C /` installs it. The output is reproducible: names are
-# sorted, owners are root, times are zero and xz runs single-threaded.
-# Requires GNU tar.
+# Writes freebsd-<freebsd>-arm64-guest-<version>.tar.xz and its .sha256 to
+# <out-dir>. <freebsd> is the release that the modules and agent target, such
+# as 15.1, and <version> is the agent's, such as 0.2.0-rc.1. The tarball's
+# paths are the guest's paths, so `tar -xf <tarball> -C /` installs it. The
+# output is reproducible: names are sorted, owners are root, times are zero,
+# and xz runs single-threaded. Requires GNU tar.
 
 set -eu
 
-modules="${1:?usage: guest/build-bundle <modules-dir> <agent> <revision> <out-dir>}"
-agent="${2:?usage: guest/build-bundle <modules-dir> <agent> <revision> <out-dir>}"
-revision="${3:?usage: guest/build-bundle <modules-dir> <agent> <revision> <out-dir>}"
-out="${4:?usage: guest/build-bundle <modules-dir> <agent> <revision> <out-dir>}"
+usage="usage: guest/build-bundle <freebsd> <modules-dir> <agent> <version> <out-dir>"
+freebsd="${1:?$usage}"
+modules="${2:?$usage}"
+agent="${3:?$usage}"
+version="${4:?$usage}"
+out="${5:?$usage}"
 
 guest="$(cd "$(dirname "$0")" && pwd)"
-name="freebsd-15.1-arm64-guest-$revision"
+name="freebsd-$freebsd-arm64-guest-$version"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 staging="$(mktemp -d)"

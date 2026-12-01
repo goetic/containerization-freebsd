@@ -3,11 +3,11 @@
 # Builds the guest bundle that the integration suites boot, from the working
 # tree, at tmp/guest-bundle.tar.xz. The bundle holds the agent, cross-built by
 # guest/build-agent, and the virtiofs modules. The modules come from
-# tmp/modules if guest/build-modules built them there, and otherwise from the
-# pinned release's bundle.
+# tmp/modules/<freebsd> if guest/build-modules built them there, and otherwise
+# from the pinned bundle.
 #
-# nextest runs this script before the suites and after bin/dev/fetch-image,
-# because it reads that script's cache (see .config/nextest.toml).
+# nextest runs this script before the suites and after bin/dev/fetch-image
+# (see .config/nextest.toml).
 #
 # Requires clang, ld.lld, GNU tar and xz; on macOS, Homebrew's llvm, lld,
 # gnu-tar and xz. Set CROSS_BINDIR to clang's directory if it is not in the
@@ -21,12 +21,17 @@ cd "$root"
 # read-only directories can't be removed.
 work="${AGENT_WORK:-tmp/agent-work}"
 
-# Prints the cached path on the given line of bin/dev/fetch-image's output,
-# which lists the base disk, the bundle, and the userland.
-fetched() {
-  paths="$(bin/dev/fetch-image)" || return 1
-  printf '%s\n' "$paths" | sed -n "$1p"
-}
+# bin/dev/fetch-image prints the FreeBSD version that the suites boot, then
+# the cached paths of the base disk, the bundle, and the userland.
+fetched="$(bin/dev/fetch-image)"
+{
+  read -r freebsd
+  read -r _
+  read -r bundle
+  read -r userland
+} <<EOF
+$fetched
+EOF
 
 if [ -z "${CROSS_BINDIR:-}" ]; then
   brew="$(command -v brew || echo /opt/homebrew/bin/brew)"
@@ -50,22 +55,20 @@ fi
 
 # Seed the sysroot from the userland that bin/dev/fetch-image cached. It is
 # the same base.txz that guest/build-agent would otherwise download.
-if [ ! -e "$work/sysroot/.complete" ] && [ ! -e "$work/base.txz" ]; then
-  mkdir -p "$work"
-  userland="$(fetched 3)"
-  cp "$userland" "$work/base.txz"
+if [ ! -e "$work/$freebsd/sysroot/.complete" ] && [ ! -e "$work/$freebsd/base.txz" ]; then
+  mkdir -p "$work/$freebsd"
+  cp "$userland" "$work/$freebsd/base.txz"
 fi
-guest/build-agent "$work" tmp/agent >/dev/null
+guest/build-agent "$freebsd" "$work" tmp/agent >/dev/null
 
-modules=tmp/modules
+modules="tmp/modules/$freebsd"
 if [ ! -e "$modules/virtiofs.ko" ]; then
-  modules=tmp/release-modules
+  modules="tmp/release-modules/$freebsd"
   mkdir -p "$modules"
-  bundle="$(fetched 2)"
   tar -xJf "$bundle" -C "$modules" --strip-components=2 \
     boot/modules/fusefs.ko boot/modules/vtfs.ko boot/modules/virtiofs.ko
 fi
 
-guest/build-bundle "$modules" tmp/agent/containerization-freebsd-agent dev tmp/bundle >/dev/null
-cp tmp/bundle/freebsd-15.1-arm64-guest-dev.tar.xz tmp/guest-bundle.tar.xz
+guest/build-bundle "$freebsd" "$modules" tmp/agent/containerization-freebsd-agent dev tmp/bundle >/dev/null
+cp "tmp/bundle/freebsd-$freebsd-arm64-guest-dev.tar.xz" tmp/guest-bundle.tar.xz
 echo "built tmp/guest-bundle.tar.xz with the modules in $modules"

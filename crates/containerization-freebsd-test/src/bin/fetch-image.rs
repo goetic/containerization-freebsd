@@ -1,6 +1,7 @@
 //! Downloads and verifies FreeBSD's VM image (decompressed), the pinned guest
-//! bundle, and the userland for jails into the suites' cache. Run it through
-//! `bin/dev/fetch-image`.
+//! bundle, and the userland for jails into the suites' cache. Prints the
+//! FreeBSD version, then the path of each, for `bin/dev/build-guest-bundle`.
+//! Run it through `bin/dev/fetch-image`.
 
 use containerization_freebsd::release;
 use containerization_freebsd_test::{RELEASE, cache};
@@ -23,6 +24,7 @@ fn main() -> ExitCode {
 
   match fetched {
     Ok(paths) => {
+      println!("{}", RELEASE.version);
       for path in paths {
         println!("{}", path.display());
       }

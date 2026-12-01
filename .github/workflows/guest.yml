@@ -39,13 +39,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # The key covers the modules' inputs: the script pins FreeBSD's commit
-      # and the patch's sha256. LLVM point releases are excluded.
+      # The key covers the modules' inputs: the script, FreeBSD's pinned
+      # commit, and the patches. LLVM point releases are excluded.
       - id: cache
         uses: actions/cache@v6
         with:
           path: modules
-          key: virtiofs-modules-arm64-llvm${{ env.LLVM }}-${{ hashFiles('guest/build-modules', 'guest/virtiofs-*.patch') }}
+          key: virtiofs-modules-arm64-llvm${{ env.LLVM }}-${{ hashFiles('guest/build-modules', 'guest/15.1/*') }}
 
       # Same packages as [image] in .config/compostbin.toml.
       - name: Install the build tools
@@ -57,7 +57,7 @@ jobs:
 
       - name: Build
         if: steps.cache.outputs.cache-hit != 'true'
-        run: CROSS_BINDIR="/usr/lib/llvm-$LLVM/bin" guest/build-modules "$RUNNER_TEMP/freebsd" modules
+        run: CROSS_BINDIR="/usr/lib/llvm-$LLVM/bin" guest/build-modules 15.1 "$RUNNER_TEMP/freebsd" modules
 
       - uses: actions/upload-artifact@v7
         with:
@@ -91,7 +91,7 @@ jobs:
           rustup component add rust-src
 
       - name: Build
-        run: CROSS_BINDIR="/usr/lib/llvm-$LLVM/bin" guest/build-agent "$RUNNER_TEMP/agent" agent
+        run: CROSS_BINDIR="/usr/lib/llvm-$LLVM/bin" guest/build-agent 15.1 "$RUNNER_TEMP/agent" agent
 
       - uses: actions/upload-artifact@v7
         with:
@@ -127,7 +127,7 @@ jobs:
             refs/tags/guest-15.1-r*) revision="${GITHUB_REF_NAME#guest-15.1-}" ;;
             *) revision="$(git rev-parse --short HEAD)" ;;
           esac
-          guest/build-bundle modules agent/containerization-freebsd-agent "$revision" bundle
+          guest/build-bundle 15.1 modules agent/containerization-freebsd-agent "$revision" bundle
 
       - uses: actions/upload-artifact@v7
         with:

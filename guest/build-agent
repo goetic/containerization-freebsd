@@ -1,11 +1,12 @@
 #!/usr/bin/env sh
 #
-# Cross-builds containerization-freebsd-agent for FreeBSD 15.1 arm64
-# (aarch64-unknown-freebsd), from Linux or macOS.
+# Cross-builds containerization-freebsd-agent for a FreeBSD release on arm64
+# (aarch64-unknown-freebsd), such as 15.1, from Linux or macOS.
 #
-#   guest/build-agent <work-dir> <out-dir>
+#   guest/build-agent <freebsd> <work-dir> <out-dir>
 #
-# The sysroot and build go in <work-dir>, and the agent in <out-dir>.
+# The sysroot and build go in <work-dir>/<freebsd>, and the agent in
+# <out-dir>. guest/<freebsd>/pins names the base.txz to build against.
 #
 # The target is Tier 3, so Rust ships no std for it. Cargo builds std from the
 # toolchain's rust-src (-Zbuild-std), which RUSTC_BOOTSTRAP allows on the
@@ -15,16 +16,22 @@
 
 set -eu
 
-work="${1:?usage: guest/build-agent <work-dir> <out-dir>}"
-out="${2:?usage: guest/build-agent <work-dir> <out-dir>}"
+usage="usage: guest/build-agent <freebsd> <work-dir> <out-dir>"
+freebsd="${1:?$usage}"
+work="${2:?$usage}/$freebsd"
+out="${3:?$usage}"
 cross_bindir="${CROSS_BINDIR:?set CROSS_BINDIR to the directory holding clang and ld.lld}"
-
-base_url=https://download.freebsd.org/releases/arm64/aarch64/15.1-RELEASE/base.txz
-base_sha256=5b7a46a0abfbe23a1d4454b5600e2efcfce16b705bc7e9c851c37470c035ef98
 target=aarch64-unknown-freebsd
 agent=containerization-freebsd-agent
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+pins="$root/guest/$freebsd/pins"
+if [ ! -f "$pins" ]; then
+  echo "guest/build-agent: there are no pins for FreeBSD $freebsd at $pins" >&2
+  exit 1
+fi
+. "$pins"
+
 mkdir -p "$work" "$out"
 work="$(cd "$work" && pwd)"
 out="$(cd "$out" && pwd)"
@@ -39,8 +46,8 @@ sha256() {
 }
 
 if [ ! -e "$sysroot/.complete" ]; then
-  # Reuse a base.txz already in <work-dir>, such as the cached userland, if
-  # its checksum matches.
+  # Reuse a base.txz already in <work-dir>/<freebsd>, such as the cached
+  # userland, if its checksum matches.
   if [ ! -e "$work/base.txz" ] || [ "$(sha256 "$work/base.txz")" != "$base_sha256" ]; then
     curl -fsSL -o "$work/base.txz" "$base_url"
   fi
