@@ -1,4 +1,4 @@
-//! The pinned FreeBSD release: downloads of its VM image, userland, and the
+//! FreeBSD releases: downloads of a release's VM image, its userland, and the
 //! guest bundle built for it, each verified against a published or pinned
 //! sha256.
 
@@ -8,20 +8,74 @@ use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use url::Url;
 
-pub const RELEASE: &str = "15.1-RELEASE";
-pub const IMAGE: &str = "FreeBSD-15.1-RELEASE-arm64-aarch64-BASIC-CLOUDINIT-zfs.raw.xz";
-/// The decompressed `IMAGE`'s file name in the `base_disk` cache.
-pub const BASE_DISK: &str = "base.raw";
-/// The guest bundle for `RELEASE`, holding the agent and the virtiofs
-/// modules, as this repository's CI publishes it.
-pub const BUNDLE: &str = "freebsd-15.1-arm64-guest-r5.tar.xz";
-const BUNDLE_URL: &str = "https://github.com/goetic/containerization-freebsd/releases/download/guest-15.1-r5/freebsd-15.1-arm64-guest-r5.tar.xz";
-const BUNDLE_SHA256: &str = "381cef5f031c869c7b92f109a109a4b80c216368000efd1dbbbe2a3445efec0a";
-/// `RELEASE`'s base system, the jails' userland, as named in the `userland`
-/// cache.
-pub const USERLAND: &str = "FreeBSD-15.1-RELEASE-arm64-base.txz";
-const USERLAND_URL: &str = "https://download.freebsd.org/releases/arm64/aarch64/15.1-RELEASE/base.txz";
-const USERLAND_SHA256: &str = "5b7a46a0abfbe23a1d4454b5600e2efcfce16b705bc7e9c851c37470c035ef98";
+pub const FREEBSD_15_1: Release = Release {
+  version: "15.1",
+  userland_sha256: "5b7a46a0abfbe23a1d4454b5600e2efcfce16b705bc7e9c851c37470c035ef98",
+  agent: "r5",
+  bundle_sha256: "381cef5f031c869c7b92f109a109a4b80c216368000efd1dbbbe2a3445efec0a",
+};
+
+/// A FreeBSD release and the guest bundle pinned for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Release {
+  /// The version without its suffix, such as `15.1`.
+  pub version: &'static str,
+  pub userland_sha256: &'static str,
+  /// The version in the guest bundle's tag, after FreeBSD's.
+  pub agent: &'static str,
+  pub bundle_sha256: &'static str,
+}
+
+impl Release {
+  /// The release's full name, such as `15.1-RELEASE`.
+  pub fn name(&self) -> String {
+    format!("{}-RELEASE", self.version)
+  }
+
+  /// The compressed VM image's file name, as FreeBSD publishes it.
+  pub fn image_file(&self) -> String {
+    format!("{}.xz", self.base_disk_file())
+  }
+
+  /// The decompressed VM image's file name in the cache.
+  pub fn base_disk_file(&self) -> String {
+    format!("FreeBSD-{}-arm64-aarch64-BASIC-CLOUDINIT-zfs.raw", self.name())
+  }
+
+  /// The file name of the guest bundle, which holds the agent and the
+  /// virtiofs modules, as this repository's CI publishes it.
+  pub fn bundle_file(&self) -> String {
+    format!("freebsd-{}-arm64-guest-{}.tar.xz", self.version, self.agent)
+  }
+
+  /// The file name of the base system, the jails' userland, in the cache.
+  pub fn userland_file(&self) -> String {
+    format!("FreeBSD-{}-arm64-base.txz", self.name())
+  }
+
+  fn image_directory_url(&self) -> String {
+    format!(
+      "https://download.freebsd.org/releases/VM-IMAGES/{}/aarch64/Latest",
+      self.name()
+    )
+  }
+
+  fn bundle_url(&self) -> String {
+    format!(
+      "https://github.com/goetic/containerization-freebsd/releases/download/guest-{}-{}/{}",
+      self.version,
+      self.agent,
+      self.bundle_file()
+    )
+  }
+
+  fn userland_url(&self) -> String {
+    format!(
+      "https://download.freebsd.org/releases/arm64/aarch64/{}/base.txz",
+      self.name()
+    )
+  }
+}
 
 /// Downloads `url` to `destination` unless it is there already, and checks
 /// its sha256 against `expected`, if given. A download is hashed as it is
@@ -61,32 +115,30 @@ fn fetch(url: &str, destination: &Path, expected: Option<&str>) -> error::Result
   }
 }
 
-/// The decompressed base disk in `cache`, downloaded, verified and
+/// `release`'s decompressed base disk in `cache`, downloaded, verified, and
 /// decompressed if the cache lacks it.
-pub fn base_disk(cache: &Path) -> error::Result<PathBuf> {
-  base_disk_from(
-    &format!("https://download.freebsd.org/releases/VM-IMAGES/{RELEASE}/aarch64/Latest"),
-    cache,
-  )
+pub fn base_disk(release: &Release, cache: &Path) -> error::Result<PathBuf> {
+  base_disk_from(&release.image_directory_url(), release, cache)
 }
 
 /// `base_disk`, from the release directory URL `directory`.
-fn base_disk_from(directory: &str, cache: &Path) -> error::Result<PathBuf> {
-  let raw = cache.join(BASE_DISK);
+fn base_disk_from(directory: &str, release: &Release, cache: &Path) -> error::Result<PathBuf> {
+  let image = release.image_file();
+  let raw = cache.join(release.base_disk_file());
 
   if raw.exists() {
     return Ok(raw);
   }
 
   std::fs::create_dir_all(cache).map_err(error::Error::io(format!("making {}", cache.display())))?;
-  let sums = cache.join("CHECKSUM.SHA256");
-  let compressed = cache.join(IMAGE);
+  let sums = cache.join(format!("FreeBSD-{}-CHECKSUM.SHA256", release.name()));
+  let compressed = cache.join(&image);
 
   fetch(&format!("{directory}/CHECKSUM.SHA256"), &sums, None)?;
   let sums = std::fs::read_to_string(&sums).map_err(error::Error::io("reading CHECKSUM.SHA256"))?;
-  let expected = published_sha256(&sums, IMAGE)
-    .ok_or_else(|| error::Error::Guest(format!("CHECKSUM.SHA256 does not list {IMAGE}")))?;
-  fetch(&format!("{directory}/{IMAGE}"), &compressed, Some(expected))?;
+  let expected = published_sha256(&sums, &image)
+    .ok_or_else(|| error::Error::Guest(format!("CHECKSUM.SHA256 does not list {image}")))?;
+  fetch(&format!("{directory}/{image}"), &compressed, Some(expected))?;
 
   let partial = raw.with_extension("partial");
   decompress_sparse(&compressed, &partial)?;
@@ -95,16 +147,26 @@ fn base_disk_from(directory: &str, cache: &Path) -> error::Result<PathBuf> {
   Ok(raw)
 }
 
-/// The guest bundle in `cache`, downloaded and verified if the cache lacks
-/// it.
-pub fn bundle(cache: &Path) -> error::Result<PathBuf> {
-  pinned(cache, BUNDLE, BUNDLE_URL, BUNDLE_SHA256)
+/// `release`'s guest bundle in `cache`, downloaded and verified if the cache
+/// lacks it.
+pub fn bundle(release: &Release, cache: &Path) -> error::Result<PathBuf> {
+  pinned(
+    cache,
+    &release.bundle_file(),
+    &release.bundle_url(),
+    release.bundle_sha256,
+  )
 }
 
-/// `RELEASE`'s `base.txz` in `cache`, downloaded and verified if the cache
+/// `release`'s `base.txz` in `cache`, downloaded and verified if the cache
 /// lacks it. A jail's root starts as this userland.
-pub fn userland(cache: &Path) -> error::Result<PathBuf> {
-  pinned(cache, USERLAND, USERLAND_URL, USERLAND_SHA256)
+pub fn userland(release: &Release, cache: &Path) -> error::Result<PathBuf> {
+  pinned(
+    cache,
+    &release.userland_file(),
+    &release.userland_url(),
+    release.userland_sha256,
+  )
 }
 
 fn pinned(cache: &Path, name: &str, url: &str, sha256: &str) -> error::Result<PathBuf> {
@@ -179,8 +241,47 @@ mod tests {
     let sums = "SHA256 (other.raw.xz) = 1111\nSHA256 (FreeBSD-15.1-RELEASE-arm64-aarch64-BASIC-CLOUDINIT-zfs.raw.xz) = \
                 abcd\n";
 
-    assert_eq!(published_sha256(sums, IMAGE), Some("abcd"));
+    assert_eq!(published_sha256(sums, &FREEBSD_15_1.image_file()), Some("abcd"));
     assert_eq!(published_sha256(sums, "missing.raw.xz"), None);
+  }
+
+  #[test]
+  fn derives_a_releases_urls() {
+    assert_eq!(
+      FREEBSD_15_1.image_directory_url(),
+      "https://download.freebsd.org/releases/VM-IMAGES/15.1-RELEASE/aarch64/Latest"
+    );
+    assert_eq!(
+      FREEBSD_15_1.userland_url(),
+      "https://download.freebsd.org/releases/arm64/aarch64/15.1-RELEASE/base.txz"
+    );
+    let candidate = Release {
+      agent: "0.2.0-rc.1",
+      ..FREEBSD_15_1
+    };
+    assert_eq!(
+      candidate.bundle_url(),
+      "https://github.com/goetic/containerization-freebsd/releases/download/guest-15.1-0.2.0-rc.1/\
+       freebsd-15.1-arm64-guest-0.2.0-rc.1.tar.xz"
+    );
+  }
+
+  #[test]
+  fn caches_each_release_apart() {
+    let next = Release {
+      version: "15.2",
+      ..FREEBSD_15_1
+    };
+    let cache = tempfile::tempdir().unwrap();
+
+    for (release, data) in [(&FREEBSD_15_1, b"first"), (&next, b"other")] {
+      let source = tempfile::tempdir().unwrap();
+      let url = publish(release, source.path(), data, None);
+      let raw = base_disk_from(&url, release, cache.path()).unwrap();
+      assert_eq!(std::fs::read(raw).unwrap(), data);
+    }
+    assert_ne!(FREEBSD_15_1.bundle_file(), next.bundle_file());
+    assert_ne!(FREEBSD_15_1.userland_file(), next.userland_file());
   }
 
   #[test]
@@ -201,21 +302,22 @@ mod tests {
     assert_eq!(out, data);
   }
 
-  /// Writes a release directory holding `data` as the image, with a
+  /// Writes a directory for `release` holding `data` as the image, with a
   /// `CHECKSUM.SHA256` listing `listed` or else its true sha256. Returns the
   /// URL of a server for the directory.
-  fn release(directory: &Path, data: &[u8], listed: Option<&str>) -> String {
+  fn publish(release: &Release, directory: &Path, data: &[u8], listed: Option<&str>) -> String {
+    let image = release.image_file();
     let mut encoder = xz2::write::XzEncoder::new(Vec::new(), 1);
     encoder.write_all(data).unwrap();
-    std::fs::write(directory.join(IMAGE), encoder.finish().unwrap()).unwrap();
+    std::fs::write(directory.join(&image), encoder.finish().unwrap()).unwrap();
 
     let sha256 = match listed {
       Some(listed) => listed.to_string(),
-      None => digest::sha256_file(&directory.join(IMAGE)).unwrap().0,
+      None => digest::sha256_file(&directory.join(&image)).unwrap().0,
     };
     std::fs::write(
       directory.join("CHECKSUM.SHA256"),
-      format!("SHA256 ({IMAGE}) = {sha256}\n"),
+      format!("SHA256 ({image}) = {sha256}\n"),
     )
     .unwrap();
 
@@ -226,25 +328,25 @@ mod tests {
   fn downloads_verifies_and_decompresses_the_image_once() {
     let source = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
-    let url = release(source.path(), b"disk", None);
+    let url = publish(&FREEBSD_15_1, source.path(), b"disk", None);
 
-    let raw = base_disk_from(&url, cache.path()).unwrap();
+    let raw = base_disk_from(&url, &FREEBSD_15_1, cache.path()).unwrap();
     assert_eq!(std::fs::read(&raw).unwrap(), b"disk");
 
-    std::fs::remove_file(source.path().join(IMAGE)).unwrap();
-    assert_eq!(base_disk_from(&url, cache.path()).unwrap(), raw);
+    std::fs::remove_file(source.path().join(FREEBSD_15_1.image_file())).unwrap();
+    assert_eq!(base_disk_from(&url, &FREEBSD_15_1, cache.path()).unwrap(), raw);
   }
 
   #[test]
   fn refuses_and_discards_an_image_whose_sha256_differs() {
     let source = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
-    let url = release(source.path(), b"disk", Some("0000"));
+    let url = publish(&FREEBSD_15_1, source.path(), b"disk", Some("0000"));
 
-    let error = base_disk_from(&url, cache.path()).unwrap_err();
+    let error = base_disk_from(&url, &FREEBSD_15_1, cache.path()).unwrap_err();
     assert!(matches!(error, error::Error::Checksum { .. }), "{error}");
-    assert!(!cache.path().join(IMAGE).exists());
-    assert!(!cache.path().join(BASE_DISK).exists());
+    assert!(!cache.path().join(FREEBSD_15_1.image_file()).exists());
+    assert!(!cache.path().join(FREEBSD_15_1.base_disk_file()).exists());
   }
 
   #[test]
@@ -252,7 +354,7 @@ mod tests {
     let (source, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let empty = testing::serve_files(source.path().to_path_buf());
 
-    let error = base_disk_from(&empty, cache.path()).unwrap_err();
+    let error = base_disk_from(&empty, &FREEBSD_15_1, cache.path()).unwrap_err();
     assert!(
       matches!(&error, error::Error::Command { failure, .. } if failure.starts_with("HTTP 404")),
       "{error}"

@@ -17,13 +17,15 @@ set -eu
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
-cache="$HOME/.cache/containerization-freebsd-tests"
 # AGENT_WORK moves the work directory, for example off a mount where
 # read-only directories can't be removed.
 work="${AGENT_WORK:-tmp/agent-work}"
 
-pinned() {
-  sed -n "s/^pub const $1: &str = \"\(.*\)\";/\1/p" crates/containerization-freebsd/src/release.rs
+# Prints the cached path on the given line of bin/dev/fetch-image's output,
+# which lists the base disk, the bundle, and the userland.
+fetched() {
+  paths="$(bin/dev/fetch-image)" || return 1
+  printf '%s\n' "$paths" | sed -n "$1p"
 }
 
 if [ -z "${CROSS_BINDIR:-}" ]; then
@@ -50,7 +52,8 @@ fi
 # the same base.txz that guest/build-agent would otherwise download.
 if [ ! -e "$work/sysroot/.complete" ] && [ ! -e "$work/base.txz" ]; then
   mkdir -p "$work"
-  cp "$cache/$(pinned USERLAND)" "$work/base.txz"
+  userland="$(fetched 3)"
+  cp "$userland" "$work/base.txz"
 fi
 guest/build-agent "$work" tmp/agent >/dev/null
 
@@ -58,7 +61,8 @@ modules=tmp/modules
 if [ ! -e "$modules/virtiofs.ko" ]; then
   modules=tmp/release-modules
   mkdir -p "$modules"
-  tar -xJf "$cache/$(pinned BUNDLE)" -C "$modules" --strip-components=2 \
+  bundle="$(fetched 2)"
+  tar -xJf "$bundle" -C "$modules" --strip-components=2 \
     boot/modules/fusefs.ko boot/modules/vtfs.ko boot/modules/virtiofs.ko
 fi
 

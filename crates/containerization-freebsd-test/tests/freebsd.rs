@@ -7,7 +7,7 @@
 use containerization_freebsd::agent::{self, Spawn};
 use containerization_freebsd::jail::{self, mount, network};
 use containerization_freebsd::oci::{self, media_type};
-use containerization_freebsd::{build, container, copy, digest, images, machine, release, socket, unpack, zfs};
+use containerization_freebsd::{build, container, copy, digest, images, machine, socket, unpack, zfs};
 use containerization_freebsd_protocol::message;
 use std::io::{Read, Write};
 use std::net::Shutdown;
@@ -165,7 +165,12 @@ fn prepares_boots_and_restores() {
     .agent
     .check(&["freebsd-version", "-k"], TIMEOUT)
     .expect("run a command");
-  assert!(ran.stdout.starts_with("15.1-RELEASE"), "{ran:?}");
+  assert!(
+    ran
+      .stdout
+      .starts_with(&containerization_freebsd_test::RELEASE.name()),
+    "{ran:?}"
+  );
   streams_input_across_windows(&cold, &work);
   loads_the_bundles_modules(&cold);
   shares_files_with_the_host(&cold, &shared);
@@ -454,7 +459,13 @@ fn pool_the_userland(machine: &machine::Machine) {
     .create("images/userland")
     .expect("make the userland's dataset");
   zfs
-    .extract(&format!("/mnt/userland/{}", release::USERLAND), "images/userland")
+    .extract(
+      &format!(
+        "/mnt/userland/{}",
+        containerization_freebsd_test::RELEASE.userland_file()
+      ),
+      "images/userland",
+    )
     .expect("extract the userland");
   zfs
     .snapshot("images/userland@base")
@@ -467,7 +478,12 @@ fn runs_commands_in_a_jail(machine: &machine::Machine, root: &str) {
   let ran = jail
     .check(&["freebsd-version", "-u"], TIMEOUT)
     .expect("run a command in the jail");
-  assert!(ran.stdout.starts_with("15.1-RELEASE"), "{ran:?}");
+  assert!(
+    ran
+      .stdout
+      .starts_with(&containerization_freebsd_test::RELEASE.name()),
+    "{ran:?}"
+  );
   // The jail's root is the clone, which has no agent; only the guest does.
   jail
     .check(
@@ -755,7 +771,7 @@ fn uses_its_mounts(web: &container::Container) {
   let script = format!(
     "set -e; test -f /mnt/userland/{}; cat /var/data/greeting; \
      touch /var/data/x 2>/dev/null || echo read-only; echo kept > /scratch/x; cat /scratch/x",
-    release::USERLAND
+    containerization_freebsd_test::RELEASE.userland_file()
   );
   let ran = web.check(&sh(&script), TIMEOUT).expect("use its mounts");
   assert_eq!(ran.lines(), ["hello", "read-only", "kept"]);
@@ -1104,7 +1120,7 @@ fn runs_a_build_sized_workload_on_a_share() {
     "mkdir /mnt/shared/tree && tar -xf /mnt/userland/{} -C /mnt/shared/tree \
      --exclude ./usr/share/man --exclude ./usr/share/openssl/man --exclude ./usr/bin/CC --exclude ./usr/bin/mail \
      && find /mnt/shared/tree | wc -l",
-    release::USERLAND
+    containerization_freebsd_test::RELEASE.userland_file()
   );
   let ran = machine
     .agent
@@ -1202,6 +1218,14 @@ fn blob(content: &oci::content::ContentStore, media_type: &str, bytes: &[u8]) ->
   )
 }
 
+/// The reference of FreeBSD's runtime image for the release under test.
+fn runtime_reference() -> String {
+  format!(
+    "ghcr.io/freebsd/freebsd-runtime:{}",
+    containerization_freebsd_test::RELEASE.version
+  )
+}
+
 #[test]
 fn pulls_unpacks_and_runs_oci_images() {
   let work = work("pulls_unpacks_and_runs_oci_images");
@@ -1210,7 +1234,7 @@ fn pulls_unpacks_and_runs_oci_images() {
     images::ImageStore::new(&containerization_freebsd_test::cache().join("images")).expect("open the image store");
   let runtime = store
     .pull(
-      "ghcr.io/freebsd/freebsd-runtime:15.1",
+      &runtime_reference(),
       &platform,
       &oci::registry::RegistryClient::default(),
     )
@@ -1302,7 +1326,7 @@ fn layers_an_image_on_the_runtime(
     .into_iter()
     .map(|image| image.reference)
     .collect();
-  for name in ["ghcr.io/freebsd/freebsd-runtime:15.1", "localhost/cfbsd/whiteouts:1"] {
+  for name in [runtime_reference().as_str(), "localhost/cfbsd/whiteouts:1"] {
     assert!(names.iter().any(|listed| listed == name), "{name} in {names:?}");
   }
   whiteouts
@@ -1359,7 +1383,10 @@ fn runs_the_images_process(
     .expect("give it commands");
   main.close_input().expect("end its input");
   let (stdout, exit) = finish(main);
-  assert!(stdout.starts_with("15.1-RELEASE"), "{stdout}");
+  assert!(
+    stdout.starts_with(&containerization_freebsd_test::RELEASE.name()),
+    "{stdout}"
+  );
   assert_eq!(exit, message::Exit::Code(3));
   shell.delete().expect("delete the container");
 }

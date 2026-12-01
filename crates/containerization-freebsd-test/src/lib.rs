@@ -3,6 +3,9 @@
 use containerization_freebsd::release;
 use std::path::PathBuf;
 
+/// The FreeBSD release the suites boot.
+pub const RELEASE: release::Release = release::FREEBSD_15_1;
+
 /// The cache directory, kept across runs. It holds FreeBSD's VM image, the
 /// guest bundle and the userland for jails, downloaded once (about 900 MB in
 /// all), and the image store the OCI suite pulls into.
@@ -13,7 +16,7 @@ pub fn cache() -> PathBuf {
 /// The cached base disk. The suites never download it; `bin/dev/fetch-image`
 /// does.
 pub fn base_disk() -> PathBuf {
-  cached(release::BASE_DISK)
+  cached(&RELEASE.base_disk_file())
 }
 
 /// The guest bundle built from the working tree. nextest runs
@@ -34,7 +37,7 @@ pub fn bundle() -> PathBuf {
 /// The cached userland for jails, `base.txz`, which `bin/dev/fetch-image`
 /// also downloads.
 pub fn userland() -> PathBuf {
-  cached(release::USERLAND)
+  cached(&RELEASE.userland_file())
 }
 
 fn cached(name: &str) -> PathBuf {

@@ -34,9 +34,10 @@ fn main() -> error::Result<()> {
 
   // Fetch FreeBSD's VM image, the guest bundle that holds the agent, and the
   // userland that jails run on, checking each against its sha256.
-  let base_disk = release::base_disk(&cache)?;
-  let bundle = release::bundle(&cache)?;
-  release::userland(&cache)?;
+  let release = release::FREEBSD_15_1;
+  let base_disk = release::base_disk(&release, &cache)?;
+  let bundle = release::bundle(&release, &cache)?;
+  release::userland(&release, &cache)?;
 
   // The first boot installs the bundle. The prepared disk is the base that
   // machines boot from.
@@ -62,7 +63,7 @@ fn main() -> error::Result<()> {
   let zfs = zfs::Zfs::new(&machine.agent);
   zfs.create_pool("images", &machine.disk_device("images")?)?;
   zfs.create("images/userland")?;
-  zfs.extract(&format!("/mnt/cache/{}", release::USERLAND), "images/userland")?;
+  zfs.extract(&format!("/mnt/cache/{}", release.userland_file()), "images/userland")?;
   zfs.snapshot("images/userland@base")?;
 
   let containers = container::Containers::new(&machine.agent, "images/containers");
