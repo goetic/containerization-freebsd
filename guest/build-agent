@@ -81,6 +81,9 @@ EOF
 chmod +x "$linker"
 
 cd "$root"
+# rust-toolchain.toml lists rust-src, but a toolchain that rustup didn't
+# install from that file can lack it.
+rustup component add rust-src
 RUSTC_BOOTSTRAP=1 CARGO_TARGET_AARCH64_UNKNOWN_FREEBSD_LINKER="$linker" \
   cargo build --release --locked \
   -p "$agent" \

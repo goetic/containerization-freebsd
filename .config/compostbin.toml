@@ -57,10 +57,10 @@ packages = [
     "time",
     "zlib1g-dev",
 ]
-# For guest/build-agent: the toolchain that rust-toolchain.toml pins, with the
-# rust-src that -Zbuild-std builds FreeBSD's std from.
+# For guest/build-agent. rustup installs the toolchain that rust-toolchain.toml
+# pins, with rust-src, on first use.
 run = [
-    "curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.99.1 --component rust-src",
+    "curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none",
     # rustup adds itself only to ~/.profile, which non-login shells don't read.
     """echo '. "$HOME/.cargo/env"' >> ~/.bashrc""",
 ]
