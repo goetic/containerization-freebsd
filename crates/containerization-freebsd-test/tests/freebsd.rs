@@ -85,17 +85,22 @@ fn finish(process: &agent::channel::Process) -> (String, message::Exit) {
   }
 }
 
-/// Retries `attempt` for up to a minute and returns its first `Some` value.
-/// Use it to wait for a server that was just started.
+/// Retries `attempt` for up to a minute and returns its first `Ok` value, or
+/// panics with its last error. Use it to wait for a server that was just
+/// started.
 #[track_caller]
-fn eventually<T>(mut attempt: impl FnMut() -> Option<T>) -> T {
+fn eventually<T, E: std::fmt::Display>(mut attempt: impl FnMut() -> Result<T, E>) -> T {
   let started = Instant::now();
 
   loop {
-    if let Some(value) = attempt() {
-      return value;
+    match attempt() {
+      Ok(value) => return value,
+      Err(error) => assert!(
+        started.elapsed() < TIMEOUT,
+        "gave up after {}s: {error}",
+        TIMEOUT.as_secs()
+      ),
     }
-    assert!(started.elapsed() < TIMEOUT, "gave up after {}s", TIMEOUT.as_secs());
     std::thread::sleep(Duration::from_millis(100));
   }
 }
@@ -852,11 +857,15 @@ fn relays_its_sockets(web: &container::Container, web_socket: &Path) {
       .expect("serve in the container")
   };
   let server = serve("echo pong | nc -N -lU /var/run/web.sock");
-  let answer = eventually(|| Some(ask(web_socket, "ping\n")).filter(|answer| !answer.is_empty()));
+  let answer = eventually(|| {
+    Some(ask(web_socket, "ping\n"))
+      .filter(|answer| !answer.is_empty())
+      .ok_or("an empty answer")
+  });
   assert_eq!(answer, "pong\n");
   assert_eq!(finish(&server), ("ping\n".to_string(), message::Exit::Code(0)));
   let server = serve("echo pong | nc -N -l 127.0.0.1 7000");
-  let relay = eventually(|| web.connect(7000).ok());
+  let relay = eventually(|| web.connect(7000));
   relay.write(b"ping\n").expect("write to its port");
   relay.close_write().expect("finish writing");
   let mut answer = Vec::new();
@@ -922,8 +931,11 @@ fn limits_a_container(machine: &machine::Machine, containers: &container::Contai
   let sleeper = limited
     .exec(message::Exec::new(["sleep", "30"]))
     .expect("start a process in it");
-  let statistics =
-    eventually(|| Some(limited.statistics().expect("its statistics")).filter(|statistics| statistics.memory > 0));
+  let statistics = eventually(|| {
+    Some(limited.statistics().expect("its statistics"))
+      .filter(|statistics| statistics.memory > 0)
+      .ok_or("no memory use")
+  });
   assert_eq!(statistics.processes, 1, "{statistics:?}");
   assert!(statistics.networks.is_empty(), "the guest's network in {statistics:?}");
   drop(sleeper);
@@ -965,7 +977,7 @@ fn gives_a_container_an_interface(machine: &machine::Machine, containers: &conta
     .exec(message::Exec::new(sh("echo reached | nc -N -l 8080")))
     .expect("serve in the container");
   let address: std::net::SocketAddr = format!("{address}:8080").parse().expect("its address");
-  let mut stream = eventually(|| std::net::TcpStream::connect_timeout(&address, Duration::from_secs(5)).ok());
+  let mut stream = eventually(|| std::net::TcpStream::connect_timeout(&address, Duration::from_secs(5)));
   stream
     .set_read_timeout(Some(TIMEOUT))
     .expect("time out reading");
