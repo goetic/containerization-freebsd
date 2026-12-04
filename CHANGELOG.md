@@ -15,7 +15,9 @@
   our own: the module Makefile's missing vnode_if.h, and re-enabling the
   virtqueue interrupts that unmounting turns off, so a share can be mounted
   again in the same boot.
-- Attaches extra disks, found in the guest by their identifiers.
+- Attaches extra disks, found in the guest by their identifiers. Starting a
+  machine on a disk image that a running machine has attached fails, naming
+  the image.
 - ZFS in the guest: pools, datasets, snapshots and clones, including under
   the pool of FreeBSD's VM image.
 - Jails on any path in the guest, on 15.1's pinned base system, with no

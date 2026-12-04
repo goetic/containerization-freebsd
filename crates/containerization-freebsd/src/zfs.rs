@@ -37,7 +37,9 @@ impl<'a> Zfs<'a> {
   }
 
   /// Force-imports a pool, which may have been last imported by another
-  /// machine, such as one on a disk the caller keeps across machines.
+  /// machine, such as one on a disk the caller keeps across machines. That
+  /// machine has stopped: `Machine::start` refuses a disk image that a
+  /// running machine has attached.
   pub fn import_pool(&self, pool: &str) -> error::Result<()> {
     self.check(&["zpool", "import", "-f", pool], agent::QUICK)
   }

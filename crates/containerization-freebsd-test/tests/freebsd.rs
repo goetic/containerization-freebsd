@@ -7,7 +7,7 @@
 use containerization_freebsd::agent::{self, Spawn};
 use containerization_freebsd::jail::{self, mount, network};
 use containerization_freebsd::oci::{self, media_type};
-use containerization_freebsd::{build, container, copy, digest, images, machine, socket, unpack, zfs};
+use containerization_freebsd::{build, container, copy, digest, error, images, machine, socket, unpack, zfs};
 use containerization_freebsd_protocol::message;
 use std::io::{Read, Write};
 use std::net::Shutdown;
@@ -176,6 +176,7 @@ fn prepares_boots_and_restores() {
       .starts_with(&containerization_freebsd_test::RELEASE.name()),
     "{ran:?}"
   );
+  refuses_a_second_machine_on_its_disk(&layout);
   streams_input_across_windows(&cold, &work);
   loads_the_bundles_modules(&cold);
   shares_files_with_the_host(&cold, &shared);
@@ -196,6 +197,21 @@ fn prepares_boots_and_restores() {
   restored
     .shut_down(Duration::from_secs(120))
     .expect("power off");
+}
+
+/// Virtualization locks a running machine's disk images and won't start
+/// another machine on one, which keeps two guests from importing one ZFS pool
+/// (`Zfs::import_pool` forces). The error names the disk.
+fn refuses_a_second_machine_on_its_disk(layout: &machine::Layout) {
+  let twin = layout.machine("twin").expect("make the machine");
+  let refused = twin
+    .start()
+    .expect_err("start a second machine on the disk");
+
+  assert!(
+    matches!(&refused, error::Error::Invalid(message) if message.contains(&layout.disk.display().to_string())),
+    "{refused}"
+  );
 }
 
 /// Streams input spanning many flow-control windows through sha256(1). The

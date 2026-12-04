@@ -8,7 +8,7 @@ use crate::{clock, error};
 use containerization_freebsd_protocol::message;
 use dispatch2::{DispatchQueue, DispatchRetained};
 use std::fmt;
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::io::{PipeReader, PipeWriter};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
@@ -140,6 +140,7 @@ pub struct Machine {
   pub agent: agent::Agent,
   clock: clock::ClockSync,
   nat: bool,
+  disk_images: Vec<DiskImage>,
   #[cfg_attr(not(feature = "kernel-messages"), allow(dead_code))]
   debug: DebugDevices,
   machine: VirtualMachine,
@@ -151,6 +152,33 @@ pub struct Machine {
 struct DebugDevices {
   #[cfg(feature = "kernel-messages")]
   memory: kernel_messages::Memory,
+}
+
+/// A disk image that a machine attaches: its disk, its seed, or one of its
+/// disks.
+struct DiskImage {
+  path: PathBuf,
+  read_only: bool,
+}
+
+impl DiskImage {
+  /// Whether another file handle holds a flock(2) on the image that keeps a
+  /// machine from attaching it. Takes and drops the lock a machine would
+  /// need: shared on a read-only image, else exclusive. A machine starting
+  /// on the image at that moment could fail, so this is only for explaining
+  /// a failed start.
+  fn locked_elsewhere(&self) -> bool {
+    let Ok(file) = File::open(&self.path) else {
+      return false;
+    };
+    let locked = if self.read_only {
+      file.try_lock_shared()
+    } else {
+      file.try_lock()
+    };
+
+    matches!(locked, Err(TryLockError::WouldBlock))
+  }
 }
 
 fn url(path: &Path) -> error::Result<Url> {
@@ -283,6 +311,22 @@ impl Layout {
     Ok(devices)
   }
 
+  /// The disk images that `storage_devices` attaches, in its order.
+  fn disk_images(&self) -> Vec<DiskImage> {
+    let writable = |path: &PathBuf| DiskImage {
+      path: path.clone(),
+      read_only: false,
+    };
+
+    std::iter::once(writable(&self.disk))
+      .chain(self.seed.iter().map(writable))
+      .chain(self.disks.iter().map(|disk| DiskImage {
+        path: disk.path.clone(),
+        read_only: disk.read_only,
+      }))
+      .collect()
+  }
+
   /// A NAT network device with `mac` if `nat` is set, then one for each of
   /// `interfaces`.
   fn network_devices(&self) -> error::Result<Vec<VirtioNetworkDeviceConfiguration>> {
@@ -351,6 +395,7 @@ impl Layout {
       clock: clock::ClockSync::start(agent.share()),
       agent,
       nat: self.nat,
+      disk_images: self.disk_images(),
       debug,
       machine,
       queue,
@@ -421,11 +466,17 @@ impl Machine {
       .map_err(error::Error::virtualization(action))
   }
 
+  /// Starts the machine. Virtualization locks each of its disk images while
+  /// it runs and won't start another machine on one, so two guests never
+  /// import one ZFS pool. Starting on an image that another machine or
+  /// process holds fails with `Error::Invalid` naming it.
   pub fn start(&self) -> error::Result<()> {
-    self.completed("start", |machine, done| {
-      machine.start(done);
-      Ok(())
-    })
+    self
+      .completed("start", |machine, done| {
+        machine.start(done);
+        Ok(())
+      })
+      .map_err(|error| self.locked_out("start", error))
   }
 
   pub fn pause(&self) -> error::Result<()> {
@@ -515,13 +566,16 @@ impl Machine {
 
   /// Restores a state written by `save` into this machine, which must have the
   /// same layout and not have started. The machine stays paused; on resume,
-  /// the guest's agent answers the Hello this sends.
+  /// the guest's agent answers the Hello this sends. Like `start`, fails with
+  /// `Error::Invalid` if another machine or process holds one of its disk
+  /// images.
   pub fn restore(&self, path: &Path) -> error::Result<()> {
     let url = url(path)?;
+    let action = "restore the machine's state";
 
-    self.completed("restore the machine's state", |machine, done| {
-      machine.restore_machine_state_from(&url, done)
-    })?;
+    self
+      .completed(action, |machine, done| machine.restore_machine_state_from(&url, done))
+      .map_err(|error| self.locked_out(action, error))?;
     self.clock.set_paused(true);
     self.agent.rejoin()
   }
@@ -571,6 +625,26 @@ impl Machine {
     )))
   }
 
+  /// `error`, from `action`, unless another machine or process holds a lock
+  /// on one of this machine's disk images. Virtualization then says only
+  /// "The storage device attachment is invalid", so this names the images.
+  fn locked_out(&self, action: &str, error: error::Error) -> error::Error {
+    let locked: Vec<String> = self
+      .disk_images
+      .iter()
+      .filter(|image| image.locked_elsewhere())
+      .map(|image| image.path.display().to_string())
+      .collect();
+
+    if locked.is_empty() {
+      return error;
+    }
+    error::Error::Invalid(format!(
+      "{action}: another machine or process holds a lock on {}",
+      locked.join(", ")
+    ))
+  }
+
   /// Whether the machine has stopped. Fails if it stopped with an error.
   pub(crate) fn stopped(&self) -> error::Result<bool> {
     match self.state() {
@@ -609,6 +683,38 @@ mod tests {
     ] {
       assert!(matches!(text.parse::<Mac>(), Err(error::Error::Invalid(_))), "{text:?}");
     }
+  }
+
+  #[test]
+  fn finds_a_lock_that_keeps_a_machine_from_an_image() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let path = directory.path().join("images.raw");
+    std::fs::write(&path, b"").expect("make the image");
+    let image = |read_only| DiskImage {
+      path: path.clone(),
+      read_only,
+    };
+
+    assert!(!image(false).locked_elsewhere());
+    assert!(!image(true).locked_elsewhere());
+
+    let reader = File::open(&path).expect("open the image");
+    reader.try_lock_shared().expect("lock it shared");
+    assert!(image(false).locked_elsewhere());
+    assert!(!image(true).locked_elsewhere());
+    drop(reader);
+
+    let writer = File::open(&path).expect("open the image");
+    writer.try_lock().expect("lock it");
+    assert!(image(false).locked_elsewhere());
+    assert!(image(true).locked_elsewhere());
+    drop(writer);
+
+    let missing = DiskImage {
+      path: directory.path().join("missing.raw"),
+      read_only: false,
+    };
+    assert!(!missing.locked_elsewhere());
   }
 
   #[test]
