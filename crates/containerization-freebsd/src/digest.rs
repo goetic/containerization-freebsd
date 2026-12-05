@@ -115,6 +115,44 @@ pub(crate) fn sha256_file(path: &Path) -> error::Result<(String, u64)> {
   Ok((hashing.finish(), length))
 }
 
+/// A sha256 over fields, each prefixed with its length, and lists, each
+/// prefixed with its count, so that bytes moved from one field to the next
+/// change the hash.
+#[derive(Default)]
+pub(crate) struct Fields(Sha256);
+
+impl Fields {
+  pub(crate) fn field(&mut self, value: impl AsRef<[u8]>) -> &mut Self {
+    let value = value.as_ref();
+    self.count(value.len());
+    self.0.update(value);
+    self
+  }
+
+  pub(crate) fn count(&mut self, count: usize) -> &mut Self {
+    self.0.update((count as u64).to_le_bytes());
+    self
+  }
+
+  /// A count, then each of `values` as a field.
+  pub(crate) fn list<T: AsRef<[u8]>>(
+    &mut self,
+    values: impl IntoIterator<Item = T, IntoIter: ExactSizeIterator>,
+  ) -> &mut Self {
+    let values = values.into_iter();
+    self.count(values.len());
+    for value in values {
+      self.field(value);
+    }
+    self
+  }
+
+  /// The lowercase hex sha256 of everything added.
+  pub(crate) fn finish(&self) -> String {
+    hex(&self.0.clone().finalize())
+  }
+}
+
 /// `bytes` as lowercase hex.
 fn hex(bytes: &[u8]) -> String {
   use std::fmt::Write as _;
@@ -204,6 +242,28 @@ mod tests {
 
     assert_eq!(serde_json::to_string(&parsed[1]).unwrap(), r#""sha512:00""#);
     assert!(serde_json::from_str::<Digest>(r#""sha256:E3B0""#).is_err());
+  }
+
+  #[test]
+  fn hashes_fields_apart_from_their_concatenation() {
+    let hash = |build: fn(&mut Fields) -> &mut Fields| build(&mut Fields::default()).finish();
+
+    assert_ne!(
+      hash(|fields| fields.field("ab").field("c")),
+      hash(|fields| fields.field("a").field("bc"))
+    );
+    assert_ne!(
+      hash(|fields| fields.list(["a", "b"])),
+      hash(|fields| fields.list(["ab"]))
+    );
+    assert_ne!(
+      hash(|fields| fields.list(None::<&str>).field("a")),
+      hash(|fields| fields.list(["a"]))
+    );
+    assert_eq!(
+      hash(|fields| fields.field("a").list(["b"])),
+      hash(|fields| fields.field("a").count(1).field("b"))
+    );
   }
 
   #[test]

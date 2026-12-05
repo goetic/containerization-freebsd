@@ -413,6 +413,7 @@ fn runs_a_jail_on_a_clone_of_the_userland() {
   assert!(!zfs.exists("images/jails/first").expect("list datasets"));
 
   caches_build_steps(&machine);
+  builds_steps_as_a_user_with_an_environment_and_a_mount(&machine);
   let containers = container::Containers::new(&machine.agent, "images/containers");
   runs_a_container(&machine, &containers);
   limits_a_container(&machine, &containers);
@@ -657,6 +658,61 @@ fn caches_build_steps(machine: &machine::Machine) {
       TIMEOUT,
     )
     .expect("only the steps that built have datasets");
+}
+
+/// Builds steps as a user, with an environment, and with a read-only mount
+/// that is gone from the step's snapshot.
+fn builds_steps_as_a_user_with_an_environment_and_a_mount(machine: &machine::Machine) {
+  machine
+    .agent
+    .check(
+      &sh("mkdir -p /var/cfbsd-context && echo hello > /var/cfbsd-context/greeting"),
+      TIMEOUT,
+    )
+    .expect("make a guest directory to mount");
+  let steps = [
+    build::Step {
+      mounts: vec![mount::Mount::directory("/var/cfbsd-context", "/context").read_only()],
+      ..build::Step::new("cp /context/greeting /greeting && ! touch /context/written")
+    },
+    build::Step {
+      user: Some(message::User {
+        name: "nobody".into(),
+        ..message::User::default()
+      }),
+      env: vec![("GREETING".into(), "hi".into())],
+      ..build::Step::new("echo \"$(id -un) $HOME $GREETING\" > /tmp/whoami")
+    },
+  ];
+  let built = build::Builder::new(&machine.agent, "images/builds")
+    .build("images/userland@base", &steps, &mut |_| {})
+    .expect("build");
+  assert_eq!((built.ran, built.cached), (2, 0));
+
+  let zfs = zfs::Zfs::new(&machine.agent);
+  let root = zfs
+    .mountpoint(built.snapshot.split('@').next().expect("a dataset"))
+    .expect("find the build");
+  let read = |path: &str| {
+    machine
+      .agent
+      .check(&["cat", &format!("{root}{path}")], TIMEOUT)
+      .unwrap_or_else(|error| panic!("read {path}: {error}"))
+      .stdout
+  };
+  assert_eq!(read("/greeting"), "hello\n", "the step read the mount");
+  assert_eq!(read("/tmp/whoami"), "nobody /nonexistent hi\n");
+  machine
+    .agent
+    .check(
+      &sh(&format!("[ -d {root}/context ] && [ -z \"$(ls -A {root}/context)\" ]")),
+      TIMEOUT,
+    )
+    .expect("the mount is gone from the snapshot, leaving its directory");
+  machine
+    .agent
+    .check(&["test", "!", "-e", "/var/cfbsd-context/written"], TIMEOUT)
+    .expect("the mount was read-only");
 }
 
 /// Runs a container: a main process that stops cleanly on SIGTERM, in a jail

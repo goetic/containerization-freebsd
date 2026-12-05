@@ -25,8 +25,10 @@
   on Virtualization's NAT network.
 - Processes run in jails as a user, by name or uid, with groups, a umask
   and resource limits.
-- Cached builds: each step runs in a jail on a clone of the step before, and
-  is snapshotted, so a step built before is skipped.
+- Cached builds: each step runs in a jail on a clone of the step before, as
+  root or a user, with its own environment and mounts, and is snapshotted, so
+  a step built before is skipped. A step's key can take inputs from the
+  caller, such as a digest of what it reads from a mount.
 - Containers: each a jail on its own clone, with a main process and others
   beside it, its own hostname, network, resolver and hosts, and limits on
   CPU and memory, with statistics. A manager lists them and deletes those
