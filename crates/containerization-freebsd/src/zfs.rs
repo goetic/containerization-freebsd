@@ -77,6 +77,14 @@ impl<'a> Zfs<'a> {
     self.check(&["zfs", "clone", "-p", snapshot, dataset], agent::QUICK)
   }
 
+  /// Sets `properties`, each `name=value`, such as `quota=1G`, on `dataset`.
+  pub fn set(&self, dataset: &str, properties: &[&str]) -> error::Result<()> {
+    let mut argv = vec!["zfs", "set"];
+    argv.extend_from_slice(properties);
+    argv.push(dataset);
+    self.check(&argv, agent::QUICK)
+  }
+
   /// Renames a dataset, with its snapshots and descendants. Clones of its
   /// snapshots keep them as their origins. ZFS remounts the dataset, so this
   /// fails while a process is using it.

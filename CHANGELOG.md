@@ -31,9 +31,9 @@
   caller, such as a digest of what it reads from a mount. A rebuild runs
   every step again and replaces the old snapshots.
 - Containers: each a jail on its own clone, with a main process and others
-  beside it, its own hostname, network, resolver and hosts, and limits on
-  CPU and memory, with statistics. A manager lists them and deletes those
-  left behind.
+  beside it, its own hostname, network, resolver and hosts, limits on CPU
+  and memory, and quotas on its root file system and on what it writes,
+  with statistics. A manager lists them and deletes those left behind.
 - Mounts into containers and jails: guest directories through nullfs,
   tmpfs, or any file system mount(8) takes, read-only if asked.
 - Copies files and directories into and out of containers and jails.

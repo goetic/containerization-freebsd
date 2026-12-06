@@ -418,6 +418,7 @@ fn runs_a_jail_on_a_clone_of_the_userland() {
   let containers = container::Containers::new(&machine.agent, "images/containers");
   runs_a_container(&machine, &containers);
   limits_a_container(&machine, &containers);
+  sizes_a_containers_disk(&machine, &containers);
   gives_a_container_an_interface(&machine, &containers, &gateway);
   deletes_containers_left_behind(&machine, &containers);
 
@@ -1108,6 +1109,70 @@ fn limits_a_container(machine: &machine::Machine, containers: &container::Contai
     .check(&["rctl", "jail:limited:"], TIMEOUT)
     .expect("list its rules again");
   assert_eq!(ran.stdout, "", "its rules outlived it");
+}
+
+/// Sizes containers' disks: writing past the root file system's capacity,
+/// which counts the image, or past the writable layer's size fails. A
+/// capacity smaller than the image fails to create and leaves nothing.
+fn sizes_a_containers_disk(machine: &machine::Machine, containers: &container::Containers) {
+  let image: u64 = machine
+    .agent
+    .check(
+      &["zfs", "get", "-Hp", "-o", "value", "referenced", "images/userland@base"],
+      TIMEOUT,
+    )
+    .expect("measure the image")
+    .stdout
+    .trim()
+    .parse()
+    .expect("a size in bytes");
+  for (id, rootfs, writable_layer) in [
+    ("sized-rootfs", Some(image + (16 << 20)), None),
+    ("sized-layer", None, Some(16 << 20)),
+  ] {
+    let sized = containers
+      .create(
+        id,
+        "images/userland@base",
+        container::Configuration {
+          rootfs_size_in_bytes: rootfs,
+          writable_layer_size_in_bytes: writable_layer,
+          ..container::Configuration::default()
+        },
+      )
+      .unwrap_or_else(|error| panic!("create {id}: {error}"));
+    // Random bytes, since zeros would compress to nothing.
+    let ran = sized
+      .run(&sh("dd if=/dev/random of=/written bs=1m count=64"), TIMEOUT)
+      .unwrap_or_else(|error| panic!("write in {id}: {error}"));
+    assert!(
+      !ran.exit.success() && ran.stderr.contains("Disc quota exceeded"),
+      "{id} took 64 MiB: {ran:?}"
+    );
+    sized
+      .delete()
+      .unwrap_or_else(|error| panic!("delete {id}: {error}"));
+  }
+
+  let error = containers
+    .create(
+      "cramped",
+      "images/userland@base",
+      container::Configuration {
+        rootfs_size_in_bytes: Some(image / 2),
+        ..container::Configuration::default()
+      },
+    )
+    .err()
+    .expect("a root file system smaller than its image");
+  assert!(error.to_string().contains("refquota"), "{error}");
+  assert!(
+    !containers
+      .list()
+      .expect("list containers")
+      .contains(&"cramped".to_string()),
+    "the cramped container's clone is left"
+  );
 }
 
 /// Gives a container its own interface on the NAT network, at an address the

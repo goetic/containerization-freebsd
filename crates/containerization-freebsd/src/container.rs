@@ -40,6 +40,16 @@ pub struct Configuration {
   /// An rctl `memoryuse` (resident memory) limit on all the container's
   /// processes together, like `memoryInBytes`. `None`: unlimited.
   pub memory_in_bytes: Option<u64>,
+  /// The root file system's capacity, like the rootfs size Containerization's
+  /// `ContainerManager` creates a container with: a ZFS `refquota` on the
+  /// container's clone, which counts the image's data and what the container
+  /// writes, after compression. Creating fails if the image alone is larger.
+  /// `None`: unlimited, within the pool.
+  pub rootfs_size_in_bytes: Option<u64>,
+  /// A ZFS `quota` on the container's clone, which counts only what the
+  /// container writes, like the writable layer's size in Containerization.
+  /// `None`: unlimited, within the pool.
+  pub writable_layer_size_in_bytes: Option<u64>,
   /// Relayed between the host and paths in the container from `start` until
   /// the container stops.
   pub sockets: Vec<socket::UnixSocket>,
@@ -298,15 +308,20 @@ fn check_id(id: &str) -> error::Result<()> {
   }
 }
 
-/// Starts the jail for container `id` on `dataset`, applies its limits and
-/// mounts, and writes its files.
+/// Sets the quotas on `dataset`, starts the jail for container `id` on it,
+/// applies its limits and mounts, and writes its files.
 fn set_up<'a>(
   agent: &'a agent::Agent,
   id: &str,
   dataset: &str,
   configuration: &Configuration,
 ) -> error::Result<jail::Jail<'a>> {
-  let root = zfs::Zfs::new(agent).mountpoint(dataset)?;
+  let zfs = zfs::Zfs::new(agent);
+  let quotas = quotas(configuration);
+  if !quotas.is_empty() {
+    zfs.set(dataset, &quotas.iter().map(String::as_str).collect::<Vec<_>>())?;
+  }
+  let root = zfs.mountpoint(dataset)?;
   let hostname = format!("host.hostname={}", configuration.hostname.as_deref().unwrap_or(id));
   let mut parameters = vec!["mount.devfs", hostname.as_str()];
   parameters.extend(configuration.parameters.iter().map(String::as_str));
@@ -330,6 +345,17 @@ fn set_up<'a>(
       Err(error)
     }
   }
+}
+
+/// ZFS properties, as `name=value`, for the disk sizes `configuration` gives.
+fn quotas(configuration: &Configuration) -> Vec<String> {
+  [
+    ("refquota", configuration.rootfs_size_in_bytes),
+    ("quota", configuration.writable_layer_size_in_bytes),
+  ]
+  .into_iter()
+  .filter_map(|(property, bytes)| bytes.map(|bytes| format!("{property}={bytes}")))
+  .collect()
 }
 
 fn write_files(jail: &jail::Jail, configuration: &Configuration) -> error::Result<()> {
@@ -409,6 +435,22 @@ mod tests {
     ]);
 
     assert_eq!(lines, "192.0.2.1 db.test db\n2001:db8::1 cache\n");
+  }
+
+  #[test]
+  fn sets_a_quota_for_each_disk_size_given() {
+    let sized = |rootfs, writable_layer| Configuration {
+      rootfs_size_in_bytes: rootfs,
+      writable_layer_size_in_bytes: writable_layer,
+      ..Configuration::default()
+    };
+
+    assert_eq!(
+      quotas(&sized(Some(8 << 30), Some(1 << 30))),
+      ["refquota=8589934592", "quota=1073741824"]
+    );
+    assert_eq!(quotas(&sized(None, Some(1 << 30))), ["quota=1073741824"]);
+    assert!(quotas(&sized(None, None)).is_empty());
   }
 
   #[test]
