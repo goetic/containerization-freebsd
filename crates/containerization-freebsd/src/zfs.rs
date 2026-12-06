@@ -77,6 +77,13 @@ impl<'a> Zfs<'a> {
     self.check(&["zfs", "clone", "-p", snapshot, dataset], agent::QUICK)
   }
 
+  /// Renames a dataset, with its snapshots and descendants. Clones of its
+  /// snapshots keep them as their origins. ZFS remounts the dataset, so this
+  /// fails while a process is using it.
+  pub fn rename(&self, dataset: &str, to: &str) -> error::Result<()> {
+    self.check(&["zfs", "rename", dataset, to], agent::QUICK)
+  }
+
   /// Destroys a dataset and its descendants, or a snapshot. Fails if a clone
   /// depends on it, since `-r` doesn't destroy dependents.
   pub fn destroy(&self, name: &str) -> error::Result<()> {
@@ -189,6 +196,13 @@ pub(crate) enum Cache {
   Miss,
 }
 
+/// What `SnapshotChain::link` does with a snapshot already in the chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Existing {
+  Reuse,
+  Replace,
+}
+
 impl<'a> SnapshotChain<'a> {
   /// Creates and mounts `store` if needed, and notes the datasets and
   /// snapshots already in it, so that no link needs to ask the guest.
@@ -211,21 +225,52 @@ impl<'a> SnapshotChain<'a> {
   }
 
   /// The snapshot of `<store>/<name>`, on top of the snapshot `below`. If it
-  /// didn't exist when the chain was opened, makes the dataset, runs `fill`
-  /// with the dataset and the directory it is mounted at, and snapshots it;
-  /// if `fill` fails, the dataset is destroyed.
+  /// didn't exist when the chain was opened, or `existing` is `Replace`,
+  /// makes the dataset, runs `fill` with the dataset and the directory it is
+  /// mounted at, and snapshots it; if `fill` fails, the dataset is destroyed.
+  /// A replaced snapshot's dataset is renamed to `<name>-replaced-<n>`
+  /// rather than destroyed, since clones, such as the links above it, can
+  /// depend on it.
   pub(crate) fn link(
     &self,
     below: Option<&str>,
     name: &str,
+    existing: Existing,
     fill: impl FnOnce(&str, &str) -> error::Result<()>,
   ) -> error::Result<(String, Cache)> {
     let dataset = format!("{}/{name}", self.store);
     let snapshot = format!("{dataset}@{}", self.tag);
-    if self.existing.contains(&snapshot) {
-      return Ok((snapshot, Cache::Hit));
+    if !self.existing.contains(&snapshot) {
+      self.make(below, name, fill)?;
+      return Ok((snapshot, Cache::Miss));
     }
 
+    match existing {
+      Existing::Reuse => Ok((snapshot, Cache::Hit)),
+      Existing::Replace => {
+        // Made under another name first, so that the old snapshot stays if
+        // `fill` fails.
+        let replacement = self.make(below, &format!("{name}-replacement"), fill)?;
+        let aside = (1u64..)
+          .map(|n| format!("{dataset}-replaced-{n}"))
+          .find(|aside| !self.existing.contains(aside))
+          .expect("the store holds finitely many datasets");
+        self.zfs.rename(&dataset, &aside)?;
+        self.zfs.rename(&replacement, &dataset)?;
+        Ok((snapshot, Cache::Miss))
+      }
+    }
+  }
+
+  /// Makes `<store>/<name>` on top of the snapshot `below`, fills it, and
+  /// snapshots it, as `link` describes. Returns the dataset.
+  fn make(
+    &self,
+    below: Option<&str>,
+    name: &str,
+    fill: impl FnOnce(&str, &str) -> error::Result<()>,
+  ) -> error::Result<String> {
+    let dataset = format!("{}/{name}", self.store);
     // An earlier attempt that failed without cleaning up, such as when the
     // guest stopped, can leave the dataset behind.
     if self.existing.contains(&dataset) {
@@ -239,8 +284,8 @@ impl<'a> SnapshotChain<'a> {
     fill(&dataset, &root).inspect_err(|_| {
       let _ = self.zfs.destroy(&dataset);
     })?;
-    self.zfs.snapshot(&snapshot)?;
-    Ok((snapshot, Cache::Miss))
+    self.zfs.snapshot(&format!("{dataset}@{}", self.tag))?;
+    Ok(dataset)
   }
 }
 

@@ -414,6 +414,7 @@ fn runs_a_jail_on_a_clone_of_the_userland() {
 
   caches_build_steps(&machine);
   builds_steps_as_a_user_with_an_environment_and_a_mount(&machine);
+  rebuilds_steps_built_before(&machine);
   let containers = container::Containers::new(&machine.agent, "images/containers");
   runs_a_container(&machine, &containers);
   limits_a_container(&machine, &containers);
@@ -713,6 +714,96 @@ fn builds_steps_as_a_user_with_an_environment_and_a_mount(machine: &machine::Mac
     .agent
     .check(&["test", "!", "-e", "/var/cfbsd-context/written"], TIMEOUT)
     .expect("the mount was read-only");
+}
+
+/// Rebuilds steps built before. The first step's key doesn't cover what its
+/// mount holds, so only a rebuild sees a change there. The rebuilt snapshots
+/// take the old ones' names, and the old datasets stay, renamed, with the
+/// clone relation between them kept.
+fn rebuilds_steps_built_before(machine: &machine::Machine) {
+  let release = |version: &str| {
+    machine
+      .agent
+      .check(
+        &sh(&format!(
+          "mkdir -p /var/cfbsd-release && echo {version} > /var/cfbsd-release/latest"
+        )),
+        TIMEOUT,
+      )
+      .unwrap_or_else(|error| panic!("release version {version}: {error}"));
+  };
+  let steps = [
+    build::Step {
+      mounts: vec![mount::Mount::directory("/var/cfbsd-release", "/release").read_only()],
+      ..build::Step::new("cp /release/latest /installed")
+    },
+    build::Step::new("cp /installed /installed-too"),
+  ];
+  let builder = build::Builder::new(&machine.agent, "images/builds");
+  let build = || builder.build("images/userland@base", &steps, &mut |_| {});
+  let rebuild = || builder.rebuild("images/userland@base", &steps, &mut |_| {});
+  release("1");
+  let first = build().expect("build");
+  let dataset = first.snapshot.split('@').next().expect("a dataset");
+  let root = zfs::Zfs::new(&machine.agent)
+    .mountpoint(dataset)
+    .expect("find the build");
+  let installed = || {
+    machine
+      .agent
+      .check(&["cat", &format!("{root}/installed-too")], TIMEOUT)
+      .expect("read what the build installed")
+      .stdout
+  };
+
+  release("2");
+  let cached = build().expect("build again");
+  assert_eq!((cached.ran, cached.cached), (0, 2));
+  assert_eq!(installed(), "1\n");
+  let rebuilt = rebuild().expect("rebuild");
+  assert_eq!((rebuilt.ran, rebuilt.cached), (2, 0));
+  assert_eq!(rebuilt.snapshot, first.snapshot);
+  assert_eq!(installed(), "2\n");
+  let after = build().expect("build after the rebuild");
+  assert_eq!((after.ran, after.cached), (0, 2));
+  let origin = machine
+    .agent
+    .check(
+      &[
+        "zfs",
+        "get",
+        "-H",
+        "-o",
+        "value",
+        "origin",
+        &format!("{dataset}-replaced-1"),
+      ],
+      TIMEOUT,
+    )
+    .expect("find the replaced step")
+    .stdout;
+  assert!(
+    origin.trim().ends_with("-replaced-1@built"),
+    "the replaced second step is a clone of the replaced first: {origin}"
+  );
+
+  // A failing rebuild leaves the snapshots it would have replaced.
+  machine
+    .agent
+    .check(&["rm", "/var/cfbsd-release/latest"], TIMEOUT)
+    .expect("withdraw the release");
+  let failed = rebuild().expect_err("rebuild without a release");
+  assert!(failed.to_string().contains("step 1 of 2"), "{failed}");
+  assert_eq!(installed(), "2\n");
+  let after = build().expect("build after the failed rebuild");
+  assert_eq!((after.ran, after.cached), (0, 2));
+  machine
+    .agent
+    .check(
+      &sh("! zfs list -H -o name -r images/builds | grep -q -- '-replacement$'"),
+      TIMEOUT,
+    )
+    .expect("no replacement is left behind");
 }
 
 /// Runs a container: a main process that stops cleanly on SIGTERM, in a jail

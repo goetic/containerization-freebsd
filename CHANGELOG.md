@@ -28,7 +28,8 @@
 - Cached builds: each step runs in a jail on a clone of the step before, as
   root or a user, with its own environment and mounts, and is snapshotted, so
   a step built before is skipped. A step's key can take inputs from the
-  caller, such as a digest of what it reads from a mount.
+  caller, such as a digest of what it reads from a mount. A rebuild runs
+  every step again and replaces the old snapshots.
 - Containers: each a jail on its own clone, with a main process and others
   beside it, its own hostname, network, resolver and hosts, and limits on
   CPU and memory, with statistics. A manager lists them and deletes those

@@ -77,6 +77,28 @@ impl<'a> Builder<'a> {
   /// before, with their stdout and stderr to `output`. Builds into one store
   /// must not run concurrently.
   pub fn build(&self, from: &str, steps: &[Step], output: &mut dyn FnMut(&[u8])) -> error::Result<Built> {
+    self.run(from, steps, zfs::Existing::Reuse, output)
+  }
+
+  /// Like `build`, but runs every step, even one built before, for steps
+  /// whose result changes over time, such as one that installs the latest
+  /// release of a program. Each step's new snapshot replaces the old one
+  /// under its key, so later builds reuse it; a step that fails leaves the
+  /// old one. The datasets of replaced snapshots are renamed to
+  /// `<key>-replaced-<n>` in the store rather than destroyed, since later
+  /// steps and containers can be clones of them. Destroying them once
+  /// nothing depends on them is the caller's job.
+  pub fn rebuild(&self, from: &str, steps: &[Step], output: &mut dyn FnMut(&[u8])) -> error::Result<Built> {
+    self.run(from, steps, zfs::Existing::Replace, output)
+  }
+
+  fn run(
+    &self,
+    from: &str,
+    steps: &[Step],
+    existing: zfs::Existing,
+    output: &mut dyn FnMut(&[u8]),
+  ) -> error::Result<Built> {
     let chain = zfs::SnapshotChain::open(&self.zfs, &self.store, BUILT)?;
     let mut built = Built {
       snapshot: from.to_string(),
@@ -87,7 +109,7 @@ impl<'a> Builder<'a> {
     for (index, step) in steps.iter().enumerate() {
       let key = key(&built.snapshot, step);
       let (snapshot, cache) = chain
-        .link(Some(&built.snapshot), &key, |_, root| {
+        .link(Some(&built.snapshot), &key, existing, |_, root| {
           self.in_jail(root, &key, step, output)
         })
         .map_err(|error| error.context(format!("step {} of {}", index + 1, steps.len())))?;

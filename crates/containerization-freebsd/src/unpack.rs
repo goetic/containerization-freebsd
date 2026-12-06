@@ -72,7 +72,7 @@ impl<'a> Unpacker<'a> {
       let hex = chain_id.require_sha256()?;
       let staging = format!("{}/.{hex}.tar", layers.mountpoint());
       let (snapshot, cache) = layers
-        .link(below.as_deref(), hex, |_, root| {
+        .link(below.as_deref(), hex, zfs::Existing::Reuse, |_, root| {
           let diff_id = diff_ids[index].require_sha256()?;
           self.layer(image, layer, diff_id, root, &staging)
         })
