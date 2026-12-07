@@ -1,9 +1,10 @@
-//! ZFS pools, datasets, snapshots and clones in the guest, via the agent.
+//! ZFS pools, datasets, snapshots, clones, and their properties in the guest,
+//! via the agent.
 //! Names are passed as argv, never through a shell.
 
 use crate::agent::{self, Spawn};
 use crate::error;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 /// Extracting a base system from a share takes about a minute.
@@ -77,12 +78,79 @@ impl<'a> Zfs<'a> {
     self.check(&["zfs", "clone", "-p", snapshot, dataset], agent::QUICK)
   }
 
-  /// Sets `properties`, each `name=value`, such as `quota=1G`, on `dataset`.
-  pub fn set(&self, dataset: &str, properties: &[&str]) -> error::Result<()> {
+  /// Sets `properties`, each `name=value`, on `name`, a dataset or snapshot.
+  /// Besides ZFS's own properties, such as `quota=1G`, a caller can record
+  /// its own data in user properties, named `module:property`. A value
+  /// holding a newline can't be read back.
+  pub fn set(&self, name: &str, properties: &[&str]) -> error::Result<()> {
     let mut argv = vec!["zfs", "set"];
     argv.extend_from_slice(properties);
-    argv.push(dataset);
+    argv.push(name);
     self.check(&argv, agent::QUICK)
+  }
+
+  /// The values of `properties` on `name`, a dataset or snapshot, in order,
+  /// with sizes in bytes. A user property is `None` unless `name` has it set
+  /// or inherits it from a parent; a snapshot inherits from its dataset.
+  pub fn get(&self, name: &str, properties: &[&str]) -> error::Result<Vec<Option<String>>> {
+    if properties.is_empty() {
+      return Ok(Vec::new());
+    }
+    let ran = self.agent.check(
+      &[
+        "zfs",
+        "get",
+        "-H",
+        "-p",
+        "-o",
+        "property,value,source",
+        &properties.join(","),
+        name,
+      ],
+      agent::QUICK,
+    )?;
+
+    values(&ran.stdout, properties)
+  }
+
+  /// The datasets and snapshots under `dataset`, itself included, that have
+  /// `property` set rather than inherited, each with its value.
+  pub fn find(&self, dataset: &str, property: &str) -> error::Result<Vec<(String, String)>> {
+    let ran = self.agent.check(
+      &[
+        "zfs",
+        "get",
+        "-H",
+        "-p",
+        "-r",
+        "-t",
+        "filesystem,snapshot",
+        "-s",
+        "local",
+        "-o",
+        "name,value",
+        property,
+        dataset,
+      ],
+      agent::QUICK,
+    )?;
+
+    ran
+      .lines()
+      .into_iter()
+      .map(|line| {
+        line
+          .split_once('\t')
+          .map(|(name, value)| (name.to_string(), value.to_string()))
+          .ok_or_else(|| error::Error::Guest(format!("zfs get printed {line:?}")))
+      })
+      .collect()
+  }
+
+  /// Clears `property` on `name`, which then inherits it; a user property
+  /// that no parent sets becomes unset.
+  pub fn inherit(&self, name: &str, property: &str) -> error::Result<()> {
+    self.check(&["zfs", "inherit", property, name], agent::QUICK)
   }
 
   /// Renames a dataset, with its snapshots and descendants. Clones of its
@@ -297,6 +365,35 @@ impl<'a> SnapshotChain<'a> {
   }
 }
 
+/// The values of `properties`, in order, from `zfs get -H -o
+/// property,value,source` output. A user property, whose name holds a colon,
+/// has the source `-` only when it isn't set; ZFS's read-only properties,
+/// such as `used`, always have it.
+fn values(output: &str, properties: &[&str]) -> error::Result<Vec<Option<String>>> {
+  let mut printed = HashMap::new();
+  for line in output.lines() {
+    let (property, value, source) = line
+      .split_once('\t')
+      .and_then(|(property, rest)| {
+        rest
+          .rsplit_once('\t')
+          .map(|(value, source)| (property, value, source))
+      })
+      .ok_or_else(|| error::Error::Guest(format!("zfs get printed {line:?}")))?;
+    let unset = property.contains(':') && source == "-";
+    printed.insert(property, (!unset).then(|| value.to_string()));
+  }
+
+  properties
+    .iter()
+    .map(|property| {
+      printed
+        .remove(property)
+        .ok_or_else(|| error::Error::Guest(format!("zfs get printed nothing for {property}")))
+    })
+    .collect()
+}
+
 /// The directory `dataset` is mounted at, given its `mountpoint` property
 /// `value`.
 fn mounted_at(dataset: &str, value: &str) -> error::Result<String> {
@@ -328,5 +425,41 @@ mod tests {
       );
     }
     assert_eq!(mounted_at("images/jails", "/images/jails").unwrap(), "/images/jails");
+  }
+
+  #[test]
+  fn reads_values_in_the_order_asked_and_none_for_an_unset_user_property() {
+    let output = "used\t1024\t-\n\
+                  cfbsd:unset\t-\t-\n\
+                  cfbsd:dash\t-\tlocal\n\
+                  cfbsd:tag\tweb:latest\tinherited from images/builds\n\
+                  cfbsd:config\t{\"Env\":\t[]}\tlocal\n";
+
+    assert_eq!(
+      values(
+        output,
+        &["cfbsd:tag", "cfbsd:config", "cfbsd:unset", "used", "cfbsd:dash"]
+      )
+      .unwrap(),
+      [
+        Some("web:latest".into()),
+        Some("{\"Env\":\t[]}".into()),
+        None,
+        Some("1024".into()),
+        Some("-".into())
+      ]
+    );
+  }
+
+  #[test]
+  fn fails_on_a_property_zfs_get_left_out_or_a_line_it_cannot_split() {
+    assert!(matches!(
+      values("used\t1024\t-\n", &["used", "referenced"]),
+      Err(error::Error::Guest(message)) if message.contains("referenced")
+    ));
+    assert!(matches!(
+      values("used 1024 -\n", &["used"]),
+      Err(error::Error::Guest(_))
+    ));
   }
 }

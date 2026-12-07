@@ -19,7 +19,8 @@
   machine on a disk image that a running machine has attached fails, naming
   the image.
 - ZFS in the guest: pools, datasets, snapshots and clones, including under
-  the pool of FreeBSD's VM image.
+  the pool of FreeBSD's VM image, and their properties, including user
+  properties for callers' own data.
 - Jails on any path in the guest, on 15.1's pinned base system, with no
   network, the guest's, their own behind pf's NAT, or their own interfaces
   on Virtualization's NAT network.

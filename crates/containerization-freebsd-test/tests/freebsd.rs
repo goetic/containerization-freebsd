@@ -412,6 +412,7 @@ fn runs_a_jail_on_a_clone_of_the_userland() {
     .expect("destroy the clone");
   assert!(!zfs.exists("images/jails/first").expect("list datasets"));
 
+  records_user_properties(&machine);
   caches_build_steps(&machine);
   builds_steps_as_a_user_with_an_environment_and_a_mount(&machine);
   rebuilds_steps_built_before(&machine);
@@ -494,6 +495,75 @@ fn pool_the_userland(machine: &machine::Machine) {
   zfs
     .snapshot("images/userland@base")
     .expect("snapshot the userland");
+}
+
+/// Sets, reads, finds, and clears user properties, as a caller recording its
+/// own data in them does.
+fn records_user_properties(machine: &machine::Machine) {
+  let zfs = zfs::Zfs::new(&machine.agent);
+  let (dataset, snapshot) = ("images/properties/first", "images/properties/first@one");
+  zfs.create(dataset).expect("make a dataset");
+  zfs.snapshot(snapshot).expect("snapshot it");
+  let config = "{\"Env\": [\"A=b c\"],\t\"User\": \"nobody\"}";
+  zfs
+    .set(
+      snapshot,
+      &["test.cfbsd:tag=web:latest", &format!("test.cfbsd:config={config}")],
+    )
+    .expect("set properties on the snapshot");
+  zfs
+    .set(dataset, &["test.cfbsd:tag=dataset"])
+    .expect("set a property on the dataset");
+  let get = |name: &str| {
+    zfs
+      .get(
+        name,
+        &["test.cfbsd:config", "test.cfbsd:tag", "test.cfbsd:unset", "type"],
+      )
+      .unwrap_or_else(|error| panic!("read {name}'s properties: {error}"))
+  };
+  assert_eq!(
+    get(snapshot),
+    [
+      Some(config.to_string()),
+      Some("web:latest".to_string()),
+      None,
+      Some("snapshot".to_string())
+    ]
+  );
+  let mut found = zfs
+    .find("images/properties", "test.cfbsd:tag")
+    .expect("find the tags");
+  found.sort();
+  assert_eq!(
+    found,
+    [
+      (dataset.to_string(), "dataset".to_string()),
+      (snapshot.to_string(), "web:latest".to_string())
+    ]
+  );
+
+  zfs
+    .inherit(snapshot, "test.cfbsd:tag")
+    .expect("clear the snapshot's tag");
+  assert_eq!(
+    get(snapshot)[1].as_deref(),
+    Some("dataset"),
+    "inherited from its dataset"
+  );
+  zfs
+    .inherit(dataset, "test.cfbsd:tag")
+    .expect("clear the dataset's tag");
+  assert_eq!(get(snapshot)[1], None);
+  assert_eq!(
+    zfs
+      .find("images/properties", "test.cfbsd:tag")
+      .expect("find no tags"),
+    []
+  );
+  zfs
+    .destroy("images/properties")
+    .expect("destroy the datasets");
 }
 
 fn runs_commands_in_a_jail(machine: &machine::Machine, root: &str) {
