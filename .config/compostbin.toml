@@ -25,6 +25,11 @@ tty = true
 argv = ["bin/dev/test-integration"]
 tty = true
 
+# Runs the integration suites against the guest bundle that release.rs pins.
+[host.commands.test-integration-pinned]
+argv = ["bin/dev/test-integration", "--pinned-bundle"]
+tty = true
+
 # Accepts arguments, to iterate on one failing test.
 [host.commands.test-one]
 arguments = true

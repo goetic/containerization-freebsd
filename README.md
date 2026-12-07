@@ -74,8 +74,9 @@ and runs it, and is slow. Before the suite runs, nextest's setup scripts:
   (`bin/dev/build-guest-bundle`), which needs Homebrew's `llvm`, `lld`,
   `gnu-tar` and `xz`.
 
-The suite never boots a released bundle, so the agent can change without a
-release.
+The suite boots the bundle built from the working tree, so the agent can
+change without a release. `bin/dev/test-integration --pinned-bundle` boots
+the bundle that `release.rs` pins instead, and skips building one.
 
 To release a bundle for a FreeBSD version, such as 15.1:
 
@@ -84,7 +85,8 @@ To release a bundle for a FreeBSD version, such as 15.1:
    pre-release, deleting the FreeBSD version's earlier ones.
 3. Pin the bundle in `release.rs`: the release's `agent` is `0.2.0-rc.1`, and
    `bundle_sha256` is in the `.sha256` file published beside the bundle. Run
-   the suite, and repeat from step 2 with `-rc.2` if the agent must change.
+   the suite against it with `bin/dev/test-integration --pinned-bundle`, and
+   repeat from step 2 with `-rc.2` if the agent must change.
 4. Tag `guest-15.1-0.2.0`, which publishes the final release, and pin it the
    same way. CI rebuilds the bundle, so run the suite against this one too.
 5. Publish the crates from the commit that pins the final release.

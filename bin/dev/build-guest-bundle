@@ -15,6 +15,13 @@
 
 set -eu
 
+# bin/dev/test-integration --pinned-bundle names another bundle for the
+# suites to boot, so none is built.
+if [ -n "${CONTAINERIZATION_FREEBSD_TEST_BUNDLE:-}" ]; then
+  echo "the suites boot $CONTAINERIZATION_FREEBSD_TEST_BUNDLE"
+  exit 0
+fi
+
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 # AGENT_WORK moves the work directory, for example off a mount where

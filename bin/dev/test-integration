@@ -7,6 +7,10 @@
 # test binary itself must carry `com.apple.security.virtualization`. Cargo
 # builds it unsigned, so this script signs it.
 #
+# The suites boot the guest bundle built from the working tree. With
+# --pinned-bundle first, they boot the bundle that release.rs pins instead,
+# to check a release.
+#
 # Extra arguments are passed to nextest, for example to run a single test:
 #
 #   bin/dev/test-integration -E 'test(restores)'
@@ -19,6 +23,17 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
+
+if [ "${1:-}" = "--pinned-bundle" ]; then
+  shift
+  # bin/dev/fetch-image prints the FreeBSD version, then the cached paths of
+  # the base disk, the bundle, and the userland.
+  fetched="$(bin/dev/fetch-image)"
+  { read -r _; read -r _; read -r bundle; } <<<"$fetched"
+  # Read by containerization_freebsd_test::bundle() and
+  # bin/dev/build-guest-bundle.
+  export CONTAINERIZATION_FREEBSD_TEST_BUNDLE="$bundle"
+fi
 
 package=containerization-freebsd-test
 targets=()

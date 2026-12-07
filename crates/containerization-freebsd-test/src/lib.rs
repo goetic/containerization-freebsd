@@ -19,11 +19,25 @@ pub fn base_disk() -> PathBuf {
   cached(&RELEASE.base_disk_file())
 }
 
-/// The guest bundle built from the working tree. nextest runs
-/// `bin/dev/build-guest-bundle` to build it before the suites. The suites
-/// never use the pinned release, because they test what the next release
-/// would ship.
+/// Names a guest bundle for the suites to boot instead of the working tree's.
+/// `bin/dev/test-integration --pinned-bundle` sets it to the pinned release's.
+const BUNDLE_VARIABLE: &str = "CONTAINERIZATION_FREEBSD_TEST_BUNDLE";
+
+/// The guest bundle the suites boot: the one that
+/// `CONTAINERIZATION_FREEBSD_TEST_BUNDLE` names, or else the one nextest
+/// builds from the working tree with `bin/dev/build-guest-bundle` before the
+/// suites. The working tree's is the default because the suites test what the
+/// next release would ship.
 pub fn bundle() -> PathBuf {
+  if let Some(named) = std::env::var_os(BUNDLE_VARIABLE) {
+    let named = PathBuf::from(named);
+    assert!(
+      named.exists(),
+      "{BUNDLE_VARIABLE} names {}, which is missing",
+      named.display()
+    );
+    return named;
+  }
   let local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/guest-bundle.tar.xz");
 
   assert!(

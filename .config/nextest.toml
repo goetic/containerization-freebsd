@@ -2,7 +2,8 @@ experimental = ["setup-scripts"]
 
 # Setup for the integration suites. fetch-image downloads FreeBSD's image, the
 # userland and the pinned bundle once; guest-bundle rebuilds the bundle from
-# the working tree on every run.
+# the working tree on every run, unless the suites boot another (see
+# bin/dev/test-integration).
 [scripts.setup.fetch-image]
 command = "bin/dev/fetch-image"
 
