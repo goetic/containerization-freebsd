@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.1.0
+
 - Boots FreeBSD 15.1 arm64 VMs on macOS: downloads and verifies the official
   image, clones disks instantly, prepares a base on first boot, and saves and
   restores running VMs. Preparing a base can skip the first boot's online
