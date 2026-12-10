@@ -11,8 +11,8 @@ use url::Url;
 pub const FREEBSD_15_1: Release = Release {
   version: "15.1",
   userland_sha256: "5b7a46a0abfbe23a1d4454b5600e2efcfce16b705bc7e9c851c37470c035ef98",
-  agent: "0.1.0-rc.1",
-  bundle_sha256: "381cef5f031c869c7b92f109a109a4b80c216368000efd1dbbbe2a3445efec0a",
+  agent: "0.1.0",
+  bundle_sha256: "d7e5bc593f52ba623143c91dd21a75ac32156a3f0309060eb181e1413a66a549",
 };
 
 /// A FreeBSD release and the guest bundle pinned for it.
