@@ -13,7 +13,7 @@
 use crate::{error, machine};
 use dispatch2::{DispatchQueue, DispatchRetained};
 use std::sync::{Arc, Mutex};
-use virtualization::{
+use virtualization::custom_virtio_devices::{
   CustomVirtioDevice, CustomVirtioDeviceConfiguration, CustomVirtioDeviceConfigurationDelegate,
   CustomVirtioDeviceDelegateProvider,
 };
@@ -64,7 +64,7 @@ impl Default for Memory {
 }
 
 impl Memory {
-  pub fn configuration(&self) -> error::Result<CustomVirtioDeviceConfiguration, virtualization::Error> {
+  pub fn configuration(&self) -> error::Result<CustomVirtioDeviceConfiguration, virtualization::error::Error> {
     let delegate: Arc<dyn CustomVirtioDeviceConfigurationDelegate> = self.created.clone();
     let configuration = CustomVirtioDeviceConfiguration::new()?;
 

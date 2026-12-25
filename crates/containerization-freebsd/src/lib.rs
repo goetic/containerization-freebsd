@@ -17,7 +17,7 @@
 //!
 //! # Requirements
 //!
-//! - macOS 27 or later on Apple silicon.
+//! - macOS 27.3 or later on Apple silicon.
 //! - A binary that starts a [`machine::Machine`] must be signed with the
 //!   `com.apple.security.virtualization` entitlement after every build.
 //! - Every binary that links this crate, test binaries included, needs an

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- Raise the minimum macOS version from 27.0 to 27.3.
+- Update `virtualization` to 0.3.0. `Machine::state` and
+  `Error::Virtualization` use its types, so if you depend on it directly,
+  update it too.
+
 ## v0.1.0
 
 - Boots FreeBSD 15.1 arm64 VMs on macOS: downloads and verifies the official

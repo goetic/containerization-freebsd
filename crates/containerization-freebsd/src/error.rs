@@ -46,7 +46,7 @@ pub enum Error {
   Timeout(String),
   Virtualization {
     action: String,
-    error: virtualization::Error,
+    error: virtualization::error::Error,
   },
 }
 
@@ -88,7 +88,7 @@ impl Error {
   }
 
   /// Like `io`, for Virtualization's errors.
-  pub(crate) fn virtualization(action: impl Into<String>) -> impl FnOnce(virtualization::Error) -> Self {
+  pub(crate) fn virtualization(action: impl Into<String>) -> impl FnOnce(virtualization::error::Error) -> Self {
     move |error| Self::Virtualization {
       action: action.into(),
       error,

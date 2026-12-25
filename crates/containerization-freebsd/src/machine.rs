@@ -16,14 +16,24 @@ use std::str::FromStr;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use url::Url;
-use virtualization::{
-  DirectorySharingDeviceConfiguration, DiskImageStorageDeviceAttachment, EFIBootLoader, EFIVariableStore,
-  EFIVariableStoreInitializationOptions, FileHandleSerialPortAttachment, GenericMachineIdentifier,
-  GenericPlatformConfiguration, MACAddress, NATNetworkDeviceAttachment, NetworkDeviceConfiguration,
-  SerialPortConfiguration, SharedDirectory, SingleDirectoryShare, StorageDeviceConfiguration,
-  VirtioBlockDeviceConfiguration, VirtioConsoleDeviceSerialPortConfiguration, VirtioFileSystemDeviceConfiguration,
-  VirtioNetworkDeviceConfiguration, VirtualMachine, VirtualMachineConfiguration, VirtualMachineState,
+use virtualization::boot_loader::{
+  EFIBootLoader, EFIVariableStore, EFIVariableStoreInitializationOptions, GenericMachineIdentifier,
+  GenericPlatformConfiguration,
 };
+use virtualization::directory_sharing::{
+  DirectorySharingDeviceConfiguration, SharedDirectory, SingleDirectoryShare, VirtioFileSystemDeviceConfiguration,
+};
+use virtualization::network::{
+  MACAddress, NATNetworkDeviceAttachment, NetworkDeviceConfiguration, VirtioNetworkDeviceConfiguration,
+};
+use virtualization::serial_port::{
+  FileHandleSerialPortAttachment, SerialPortConfiguration, VirtioConsoleDeviceSerialPortConfiguration,
+};
+use virtualization::storage::{
+  DiskImageStorageDeviceAttachment, StorageDeviceConfiguration, VirtioBlockDeviceConfiguration,
+};
+use virtualization::virtual_machine::{VirtualMachine, VirtualMachineState};
+use virtualization::virtual_machine_configuration::VirtualMachineConfiguration;
 
 /// A host directory exported over virtio-fs and mounted in the guest with
 /// `Machine::mount_share`.
@@ -437,7 +447,7 @@ pub(crate) fn on_queue<T: Send>(queue: &DispatchQueue, work: impl FnOnce() -> T 
   result.expect("the queue ran the work")
 }
 
-type Done = Box<dyn FnOnce(error::Result<(), virtualization::Error>) + Send>;
+type Done = Box<dyn FnOnce(error::Result<(), virtualization::error::Error>) + Send>;
 
 impl Machine {
   /// Runs `operation` on the machine's queue and waits for its completion
@@ -445,7 +455,7 @@ impl Machine {
   fn completed(
     &self,
     action: &str,
-    operation: impl FnOnce(&VirtualMachine, Done) -> error::Result<(), virtualization::Error> + Send,
+    operation: impl FnOnce(&VirtualMachine, Done) -> error::Result<(), virtualization::error::Error> + Send,
   ) -> error::Result<()> {
     let (sender, receiver) = mpsc::channel();
     let machine = &self.machine;

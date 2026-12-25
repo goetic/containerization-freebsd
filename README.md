@@ -13,7 +13,7 @@ Pre-release.
 
 ## Requirements
 
-- macOS 27 or later on Apple silicon, since FreeBSD's VM image is arm64.
+- macOS 27.3 or later on Apple silicon, since FreeBSD's VM image is arm64.
 - Swift 6.2 or later, from Xcode or its command line tools, because
   [virtualization] builds a Swift package.
 - A binary that starts machines must be signed with the

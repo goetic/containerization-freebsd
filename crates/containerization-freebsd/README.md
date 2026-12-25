@@ -3,7 +3,7 @@
 The library: FreeBSD's VM image, prepared bases, machines and the agent
 client; ZFS, jails, builds and containers in the guest; OCI images. The
 project's [README] covers its requirements and the guest additions. In short,
-it needs macOS 27 on Apple silicon, a binary signed with the
+it needs macOS 27.3 on Apple silicon, a binary signed with the
 `com.apple.security.virtualization` entitlement, and an rpath to
 `/usr/lib/swift`.
 
