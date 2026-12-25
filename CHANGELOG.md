@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.2.0
+
 ### Breaking changes
 
 - Raise the minimum macOS version from 27.0 to 27.3.

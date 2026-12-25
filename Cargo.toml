@@ -24,7 +24,7 @@ resolver = "3"
 
 [workspace.dependencies]
 base64 = "0.23.1"
-containerization-freebsd = { path = "crates/containerization-freebsd", version = "0.1.0" }
+containerization-freebsd = { path = "crates/containerization-freebsd", version = "0.2.0" }
 containerization-freebsd-protocol = { path = "crates/containerization-freebsd-protocol", version = "0.1.0" }
 containerization-freebsd-sys = { path = "crates/containerization-freebsd-sys" }
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
